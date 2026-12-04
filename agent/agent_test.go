@@ -717,6 +717,52 @@ func TestSynchronizeCertificates_ChangedConfigOutsideWindowWaits(t *testing.T) {
 	}
 }
 
+func TestSynchronizeCertificates_ChangedConfigAlreadyWaitingReportsWaitingAgain(t *testing.T) {
+	previousConfig := config.CurrentConfig
+	previousPath := config.CurrentPath
+	t.Cleanup(func() {
+		config.CurrentConfig = previousConfig
+		config.CurrentPath = previousPath
+	})
+
+	// The config was already waiting for its window when it was saved again on
+	// the server (or its certificate renewed). The server set it back to
+	// PENDING_SYNC at that point, so WAITING_FOR_WINDOW must be reported again
+	// even though the agent's own status for the config hasn't changed.
+	certPath := filepath.Join(t.TempDir(), "cert.pem")
+	certSha1 := writeSelfSignedCertPEM(t, certPath)
+
+	config.CurrentPath = filepath.Join(t.TempDir(), "config.json")
+	config.CurrentConfig = config.Config{
+		CertificateConfigurations: []config.CertificateConfiguration{
+			{
+				Id:                    "a",
+				CertificateId:         "cert-a",
+				PemDestination:        certPath,
+				AllInOne:              true,
+				LatestCertificateSha1: certSha1,
+				UpdateWindow:          windowExcludingToday(),
+				UpdateCmd:             "echo hi",
+				LastStatus:            statusWaitingWindow,
+			},
+		},
+	}
+
+	statuses := SynchronizeCertificates(map[string]ConfigChange{"a": {Changed: true}}, false)
+
+	if len(statuses) != 1 || statuses[0].Status != statusWaitingWindow {
+		t.Fatalf("statuses = %+v, want a single %s", statuses, statusWaitingWindow)
+	}
+
+	// The polls that follow carry no change, so they stay quiet until the
+	// window opens.
+	statuses = SynchronizeCertificates(nil, false)
+
+	if len(statuses) != 0 {
+		t.Fatalf("len(statuses) = %d, want 0 (a waiting config must not re-report on every poll, got %+v)", len(statuses), statuses)
+	}
+}
+
 func TestIsErrorStatus(t *testing.T) {
 	for _, status := range []string{statusErrorUpdateCmd, statusErrorGetCert, statusErrorWriteCert, statusErrorGeneral} {
 		if !isErrorStatus(status) {
