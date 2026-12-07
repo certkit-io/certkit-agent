@@ -56,6 +56,11 @@ build_one () {
 # Adjust architectures as you like
 build_one linux amd64 ""
 build_one linux arm64 ""
+# macOS: Apple silicon (arm64) and Intel (amd64). macOS refuses to run an
+# unsigned arm64 binary; the Go linker gives it an ad-hoc signature, also when
+# cross-compiling from Linux.
+build_one darwin arm64 ""
+build_one darwin amd64 ""
 build_one windows amd64 ".exe"
 
 # In CI, checksums are generated in the release job AFTER code signing

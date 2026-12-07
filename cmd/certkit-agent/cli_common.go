@@ -346,6 +346,36 @@ func detectServiceStatus(serviceName string) serviceCheckResult {
 			Name:   unitName,
 			Status: fmt.Sprintf("installed (load=%s, active=%s)", loadState, activeState),
 		}
+
+	case "darwin":
+		// On macOS the service name is the launchd label. "launchctl print"
+		// fails for a service that launchd has not loaded.
+		out, err := exec.Command("launchctl", "print", "system/"+serviceName).CombinedOutput()
+		if err != nil {
+			if _, statErr := os.Stat("/Library/LaunchDaemons/" + serviceName + ".plist"); statErr == nil {
+				return serviceCheckResult{
+					Found:  true,
+					Name:   serviceName,
+					Status: "installed (not loaded)",
+				}
+			}
+			return serviceCheckResult{Found: false}
+		}
+
+		// The output is written for people and its format is not fixed, so
+		// only the "state = ..." line is picked out of it.
+		state := "unknown"
+		for _, line := range strings.Split(string(out), "\n") {
+			if value, found := strings.CutPrefix(strings.TrimSpace(line), "state = "); found {
+				state = value
+				break
+			}
+		}
+		return serviceCheckResult{
+			Found:  true,
+			Name:   serviceName,
+			Status: fmt.Sprintf("installed (state=%s)", state),
+		}
 	}
 
 	return serviceCheckResult{Found: false}

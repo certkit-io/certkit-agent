@@ -9,8 +9,10 @@ import (
 )
 
 // replaceBinary replaces the currently running binary with the new binary at newPath.
-// On Linux, this is an atomic rename. The running process keeps its open file
-// descriptor to the old inode, which is safe.
+// On Linux and macOS this is an atomic rename. The running process keeps its
+// open file descriptor to the old inode, which is safe. The rename also gives
+// the new binary its own inode, which macOS needs: it remembers a file's code
+// signature, and kills a binary whose contents were overwritten in place.
 func replaceBinary(newPath string) error {
 	current, err := resolveExecutablePath()
 	if err != nil {
@@ -27,7 +29,8 @@ func replaceBinary(newPath string) error {
 	return nil
 }
 
-// TriggerRestart exits the process so systemd Restart=always restarts it with the new binary.
+// TriggerRestart exits the process so the service manager starts it again with
+// the new binary: systemd through Restart=always, launchd through KeepAlive.
 func TriggerRestart() {
 	log.Printf("Self-update applied. Exiting for service manager restart...")
 	os.Exit(0)

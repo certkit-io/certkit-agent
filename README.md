@@ -6,7 +6,7 @@
 
 ## Documentation
 
-- [INSTALLATION.md](INSTALLATION.md) - install and deployment procedures (Linux, Windows, Docker sidecar)
+- [INSTALLATION.md](INSTALLATION.md) - install and deployment procedures (Linux, macOS, Windows, Docker sidecar)
 - [CLI-REFERENCE.md](CLI-REFERENCE.md) - command/flag reference and operational sequences
 - [HOW-IT-WORKS.md](HOW-IT-WORKS.md) - architecture and security model
 
@@ -23,6 +23,16 @@
 sudo env REGISTRATION_KEY="abc.xyz" \
 bash -c 'curl -fsSL https://app.certkit.io/agent/latest/install.sh | bash'
 ```
+
+### macOS (launchd)
+
+```bash
+sudo env REGISTRATION_KEY="abc.xyz" \
+bash -c 'curl -fsSL https://app.certkit.io/agent/latest/install.sh | bash'
+```
+
+The same command as on Linux. It installs the binary for your Mac (Apple silicon or Intel) and
+runs it as a launchd daemon. See [INSTALLATION.md](INSTALLATION.md#macos) for details.
 
 ### Windows (elevated PowerShell)
 
@@ -91,7 +101,7 @@ Windows uninstall is typically done via Add/Remove Programs (`CertKit Agent`). C
 ## Configuration
 
 Default config path:
-- Linux: `/etc/certkit-agent/config.json`
+- Linux and macOS: `/etc/certkit-agent/config.json`
 - Windows: `C:\ProgramData\CertKit\certkit-agent\config.json`
 
 A new config is created automatically if missing. Configs are agent-instance specific; do not clone a full config between hosts.
@@ -104,24 +114,27 @@ Agent lock file:
 ## Platform Support
 
 - Linux
+- macOS 12 or later (Apple silicon and Intel)
 - Windows
 - Docker sidecar
 
 Auto-discovery support:
 - Linux: Apache, Nginx, HAProxy, LiteSpeed
+- macOS: Apache, Nginx, HAProxy
 - Windows: IIS, RRAS
 
 ## Logs
 
 - Linux systemd: `journalctl -u certkit-agent -f`
 - Linux foreground run: stdout/stderr
+- macOS: `/var/log/certkit-agent.log`
 - Windows Event Viewer: `Application` log, source `CertKit`
 - Windows service text log (fallback): `C:\ProgramData\CertKit\certkit-agent\certkit-agent.log`
 
 ## Troubleshooting
 
 - Validate config and connectivity: `certkit-agent validate`
-- Verify service state: `systemctl status certkit-agent` or `Get-Service certkit-agent`
+- Verify service state: `systemctl status certkit-agent`, `sudo launchctl print system/io.certkit.agent` (macOS) or `Get-Service certkit-agent`
 - Confirm API reachability and firewall rules to your configured CertKit API base URL
 
 ## Support

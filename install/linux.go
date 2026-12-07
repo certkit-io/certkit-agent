@@ -1,9 +1,8 @@
-//go:build !windows
+//go:build linux
 
 package install
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"log"
@@ -185,12 +184,6 @@ func UninstallLinux(args []string, defaultServiceName string) {
 	log.Printf("Uninstall completed for service %s", *serviceName)
 }
 
-func mustBeRoot() {
-	if os.Geteuid() != 0 {
-		log.Fatal("this command must be run as root (try: sudo ...)")
-	}
-}
-
 func renderSystemdUnit(exePath, configPath string) string {
 	return fmt.Sprintf(`[Unit]
 Description=CertKit Agent
@@ -311,29 +304,4 @@ func isUnitNotLoadedError(err error) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "not loaded")
-}
-
-func isFlagExplicitlySet(fs *flag.FlagSet, name string) bool {
-	wasSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == name {
-			wasSet = true
-		}
-	})
-	return wasSet
-}
-
-func runCmdLogged(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	err := cmd.Run()
-	if out.Len() > 0 {
-		log.Printf("Ran command: %s %s:\n%s", name, strings.Join(args, " "), strings.TrimSpace(out.String()))
-	}
-	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out.String()))
-	}
-	return nil
 }

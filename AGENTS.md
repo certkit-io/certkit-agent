@@ -24,7 +24,8 @@ The goal is a codebase that is approachable and reliable. **Simple, procedural, 
 ## Repository Layout
 
 - `cmd/certkit-agent/`
-  - CLI entrypoints (`main.go`) and OS-specific implementations (`main_windows.go`, `main_linux.go`).
+  - CLI entrypoints (`main.go`) and OS-specific implementations (`main_windows.go`, `main_linux.go`, `main_darwin.go`).
+  - `main_unix.go` holds the commands Linux and macOS share; `logfile_unix.go` the `--log-file` handling.
   - `run_common.go` holds shared run loop logic.
 - `agent/`
   - Core orchestration (registration, polling, synchronization, inventory).
@@ -36,12 +37,15 @@ The goal is a codebase that is approachable and reliable. **Simple, procedural, 
 - `inventory/`
   - Auto-discovery of web servers and certificate locations (Nginx, Apache, HAProxy, LiteSpeed, IIS).
   - Windows-specific providers/paths are included where needed.
+  - The provider list per OS is in `providers_linux.go`, `providers_darwin.go` and `providers_windows.go`.
 - `crypto/`
   - Keypair creation and helpers.
 - `utils/`
   - Small helpers: file IO, cert hashing, Windows machine ID, PowerShell runner (Windows-only), etc.
+- `install/`
+  - Service install/uninstall per OS: `linux.go` (systemd), `darwin.go` and `launchd_darwin.go` (launchd), `windows.go` and `msi_windows.go`.
 - `scripts/`
-  - Install scripts used by releases (Linux `install.sh`, Windows `install.ps1`).
+  - Install scripts used by releases (`install.sh` for Linux and macOS, `install.ps1` for Windows).
 - `dev/`
   - Local dev stacks for validating behavior in containers (Linux and Windows).
 
@@ -54,6 +58,13 @@ The goal is a codebase that is approachable and reliable. **Simple, procedural, 
 - **Linux**
   - Uses systemd installer in `main_linux.go` and `scripts/install.sh`.
   - Inventory and sync paths use filesystem PEM locations.
+- **macOS**
+  - Builds for `darwin/arm64` and `darwin/amd64`. The `macos-latest` CI job is what runs the macOS code and its tests.
+  - Installs as a launchd daemon: `install/darwin.go` writes `/Library/LaunchDaemons/<service name>.plist` and loads it with `launchctl bootstrap`. The service name is the launchd label (default `io.certkit.agent`).
+  - Uses the same paths as Linux (`/etc/certkit-agent/config.json`, binary in `/usr/local/bin`) and the same `scripts/install.sh`.
+  - launchd keeps no logs, so the service runs with `--log-file /var/log/certkit-agent.log`, and gets only a minimal `PATH`, so the plist sets one that includes Homebrew.
+  - Deploys are file based, as on Linux. Private CA roots cannot be installed: macOS does not let a background service change trust settings (`agent/truststore_darwin.go`).
+  - The binaries are not signed with a Developer ID. That is fine for `install.sh` and self-update, which do not set the quarantine flag macOS checks. A `.pkg` installer would need signing and notarization.
 
 ## Style & Contribution Guidelines
 

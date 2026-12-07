@@ -34,6 +34,13 @@ The implementation attempts to be straightforward in an effort to make auditing 
 - Update commands are executed via `sh -c`.
 - Systemd is supported and is the default install mode.
 
+### macOS
+- Certificates are written as files (PEM, PFX or JKS) to configured paths, as on Linux.
+- Update commands run as root through `bash`, which is `/bin/bash` (version 3.2) for the installed service.
+- The agent installs as a launchd daemon (`io.certkit.agent`) that starts at boot and is restarted when it exits.
+- Logs are written to `/var/log/certkit-agent.log`.
+- The agent does not change the macOS trust store. macOS does not let a background service change trust settings, so private CA roots are reported as unsupported and have to be installed with an MDM profile or by hand.
+
 ### Windows
 - The agent installs as a Windows service (LocalSystem by default).
 - Logs are written to `C:\ProgramData\CertKit\certkit-agent\certkit-agent.log`.
@@ -49,7 +56,7 @@ Hosts marked as internal in CertKit can be assigned to a specific agent, which t
 - **Heads-up for security teams:** the TLS 1.0/1.1 handshake is deliberately old-fashioned. Servers that refuse it may log the attempt (on Windows, SChannel events 36874 and 36888), and intrusion detection may flag it as a legacy TLS client.
 - **How often:** every 8 hours, immediately when a monitor is first assigned or its name/port/override is edited, and on demand when you click Check Now in the CertKit UI.
 - **What leaves your network:** public certificate metadata (validity window, issuer DN, SHA-1 and SHA-256 fingerprints, serial number), a pass/fail reason, and whether the chain's root is trusted in this host's OS trust store. CertKit keeps the latest chains and handshake results for each host to show its TLS, certificate chain and post-quantum details. 
-- **How trust is judged:** the certificate chain is verified against the agent host's OS trust store. An internal host serving a private-CA certificate shows green on agents that trust that root, and "untrusted root" on hosts that don't.
+- **How trust is judged:** the certificate chain is verified against the agent host's OS trust store. An internal host serving a private-CA certificate shows green on agents that trust that root, and "untrusted root" on hosts that don't. On Windows and macOS the operating system's own verifier makes the call. The macOS one also applies Apple's rules for TLS server certificates, such as a lifetime of at most 825 days, so a long-lived internal certificate can fail from a macOS agent while passing from a Linux one.
 - **Docker:** an agent running in a container monitors from the container's network namespace and uses the container's trust store, not the Docker host's.
 
 ## Security Model

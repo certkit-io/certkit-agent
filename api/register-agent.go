@@ -148,6 +148,10 @@ func isVirtualMachineEnvironment() bool {
 		return isVirtualMachineEnvironmentWindows()
 	}
 
+	if runtime.GOOS == "darwin" {
+		return isVirtualMachineEnvironmentDarwin()
+	}
+
 	if runtime.GOOS != "linux" {
 		return false
 	}
@@ -183,6 +187,15 @@ func looksVirtualized(value string) bool {
 		strings.Contains(value, "microsoft corporation") ||
 		strings.Contains(value, "hyper-v") ||
 		strings.Contains(value, "xen")
+}
+
+// macOS sets kern.hv_vmm_present to 1 when it runs as a guest of a hypervisor.
+func isVirtualMachineEnvironmentDarwin() bool {
+	out, err := exec.Command("/usr/sbin/sysctl", "-n", "kern.hv_vmm_present").Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) == "1"
 }
 
 func isVirtualMachineEnvironmentWindows() bool {

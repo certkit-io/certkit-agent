@@ -21,7 +21,10 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-const defaultConfigPath = agentinstall.DefaultWindowsConfigPath
+const (
+	defaultServiceName = "certkit-agent"
+	defaultConfigPath  = agentinstall.DefaultWindowsConfigPath
+)
 
 func usageAndExit() {
 	fmt.Fprintf(os.Stderr, `Certkit Agent %s

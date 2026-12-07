@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Installs or upgrades the CertKit Agent on Linux (systemd) and macOS (launchd).
+
 if [[ $EUID -ne 0 ]]; then
   echo "Please run as root (sudo ...)" >&2
   exit 1
@@ -38,6 +40,17 @@ fi
 
 echo "Using release tag: ${TAG}"
 
+# Detect operating system
+os="$(uname -s)"
+case "$os" in
+  Linux)  os="linux" ;;
+  Darwin) os="darwin" ;;
+  *)
+    echo "Unsupported operating system: $os" >&2
+    exit 1
+    ;;
+esac
+
 # Detect architecture
 arch="$(uname -m)"
 case "$arch" in
@@ -49,7 +62,13 @@ case "$arch" in
     ;;
 esac
 
-ASSET_BIN="${BIN_NAME}_linux_${arch}"
+# On an Apple silicon Mac, a shell running under Rosetta reports x86_64.
+# hw.optional.arm64 is 1 on Apple silicon hardware either way.
+if [[ "$os" == "darwin" && "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" == "1" ]]; then
+  arch="arm64"
+fi
+
+ASSET_BIN="${BIN_NAME}_${os}_${arch}"
 ASSET_SHA="${BIN_NAME}_SHA256SUMS.txt"
 BASE_URL="${GITHUB_PROXY_BASE}/github-proxy/${OWNER}/${REPO}/releases/download/${TAG}"
 
@@ -62,20 +81,31 @@ curl -fsSL "${BASE_URL}/${ASSET_BIN}" -o "$tmp/${ASSET_BIN}"
 echo "Downloading ${ASSET_SHA}"
 curl -fsSL "${BASE_URL}/${ASSET_SHA}" -o "$tmp/${ASSET_SHA}"
 
+# macOS has shasum instead of sha256sum
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256_check=(sha256sum -c -)
+else
+  sha256_check=(shasum -a 256 -c -)
+fi
+
 echo "Verifying checksum"
 (
   cd "$tmp"
-  grep -E "^[a-f0-9]{64}[[:space:]]+${ASSET_BIN}\$" "${ASSET_SHA}" | sha256sum -c -
+  grep -E "^[a-f0-9]{64}[[:space:]]+${ASSET_BIN}\$" "${ASSET_SHA}" | "${sha256_check[@]}"
 )
 
 echo "Installing binary to ${INSTALL_DIR}/${BIN_NAME}"
+# A new Mac has no /usr/local/bin
+mkdir -p "${INSTALL_DIR}"
 install -m 0755 "$tmp/${ASSET_BIN}" "${INSTALL_DIR}/${BIN_NAME}"
 
 echo "Running certkit-agent install..."
 echo "Installation output:"
-/usr/local/bin/${BIN_NAME} install
+"${INSTALL_DIR}/${BIN_NAME}" install
 
-if [[ $FIRST_INSTALL -eq 0 ]]; then
+# On an upgrade, restart the agent so it runs the new binary. On macOS
+# "certkit-agent install" has already done that by reloading the launchd service.
+if [[ $FIRST_INSTALL -eq 0 && "$os" == "linux" ]]; then
   if command -v systemctl >/dev/null 2>&1; then
     echo "Restarting certkit-agent.service"
     systemctl restart certkit-agent.service

@@ -33,7 +33,8 @@ import (
 	"github.com/certkit-io/certkit-agent/config"
 )
 
-const defaultServiceName = "certkit-agent"
+// The default service name and config path differ per operating system and
+// are defined in main_linux.go, main_darwin.go and main_windows.go.
 
 var (
 	// Set via -ldflags "-X main.version=..."

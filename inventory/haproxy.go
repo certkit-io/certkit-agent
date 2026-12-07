@@ -22,6 +22,9 @@ func (HaproxyProvider) Collect() ([]api.InventoryItem, error) {
 		"/usr/local/etc/haproxy/haproxy.cfg",
 		"/usr/local/etc/haproxy/conf.d/*.cfg",
 		"/usr/local/etc/haproxy/conf.d/*.conf",
+		// Homebrew on macOS: /opt/homebrew on Apple silicon, /usr/local on Intel.
+		"/opt/homebrew/etc/haproxy.cfg",
+		"/usr/local/etc/haproxy.cfg",
 	})
 	if err != nil {
 		return nil, err

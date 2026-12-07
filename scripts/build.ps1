@@ -1,6 +1,10 @@
 Param(
     [string]$Out = "dist\bin\certkit-agent_windows_amd64.exe",
     [string]$LinuxOut = "dist\bin\certkit-agent_linux_amd64",
+    # macOS: Apple silicon (arm64) and Intel (amd64). The Go linker gives the
+    # arm64 binary the ad-hoc signature macOS requires, also when cross-compiling.
+    [string]$DarwinArm64Out = "dist\bin\certkit-agent_darwin_arm64",
+    [string]$DarwinAmd64Out = "dist\bin\certkit-agent_darwin_amd64",
     [string]$Version = $env:VERSION,
     [string]$Commit = $env:COMMIT,
     [string]$BuildDate = $env:BUILD_DATE,
@@ -38,7 +42,9 @@ try {
 
     $outDirs = @(
         (Split-Path -Parent $Out),
-        (Split-Path -Parent $LinuxOut)
+        (Split-Path -Parent $LinuxOut),
+        (Split-Path -Parent $DarwinArm64Out),
+        (Split-Path -Parent $DarwinAmd64Out)
     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
 
     foreach ($dir in $outDirs) {
@@ -83,6 +89,8 @@ try {
     try {
         Build-One -GoOs "windows" -GoArch "amd64" -Output $Out
         Build-One -GoOs "linux" -GoArch "amd64" -Output $LinuxOut
+        Build-One -GoOs "darwin" -GoArch "arm64" -Output $DarwinArm64Out
+        Build-One -GoOs "darwin" -GoArch "amd64" -Output $DarwinAmd64Out
     } finally {
         $env:CGO_ENABLED = $oldCgoEnabled
         $env:GOOS = $oldGoos

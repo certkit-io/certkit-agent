@@ -557,7 +557,8 @@ func splitLeafAndChain(certPem string) (string, string, error) {
 }
 
 func applyCertificatePermissions(cfg config.CertificateConfiguration) error {
-	if runtime.GOOS != "linux" {
+	// Owner, group and mode apply to Linux and macOS files.
+	if runtime.GOOS == "windows" {
 		return nil
 	}
 
@@ -610,7 +611,7 @@ func pfxPasswordFilePath(pfxPath string) string {
 }
 
 func applyFileOwnershipAndPermissions(cfg config.CertificateConfiguration, path string) error {
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS == "windows" {
 		return nil
 	}
 
@@ -627,6 +628,10 @@ func applyFileOwnershipAndPermissions(cfg config.CertificateConfiguration, path 
 	}
 	if ownerGroup == "" {
 		ownerGroup = "root"
+		if runtime.GOOS == "darwin" {
+			// macOS has no group named root; its group 0 is wheel.
+			ownerGroup = "wheel"
+		}
 	}
 	if permValue == "" {
 		permValue = "0o600"

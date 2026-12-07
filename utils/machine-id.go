@@ -8,8 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 )
 
 const (
@@ -29,12 +32,19 @@ func GetStableMachineID() (string, error) {
 		return id, nil
 	}
 
-	// 3. Container cgroup ID (container-level)
+	// 3. macOS hardware UUID (host-level)
+	if runtime.GOOS == "darwin" {
+		if id, err := macHardwareID(); err == nil {
+			return id, nil
+		}
+	}
+
+	// 4. Container cgroup ID (container-level)
 	if id, err := containerID(); err == nil {
 		return id, nil
 	}
 
-	// 4. Absolute fallback: generate & persist
+	// 5. Absolute fallback: generate & persist
 	return generateAndPersistID()
 }
 
@@ -85,6 +95,55 @@ func readAndHash(path string) (string, error) {
 		return "", errors.New("empty id source")
 	}
 	return hashWithNamespace(s), nil
+}
+
+// The hardware UUID is read once and kept. It cannot change while the agent
+// runs, reading it means starting a process, and GetStableMachineID is called
+// for every API request.
+var (
+	macHardwareIDOnce  sync.Once
+	macHardwareIDValue string
+	macHardwareIDError error
+)
+
+// macHardwareID returns an ID made from the hardware UUID of a Mac: the
+// "Hardware UUID" shown in System Information. It survives reinstalling macOS.
+func macHardwareID() (string, error) {
+	macHardwareIDOnce.Do(func() {
+		out, err := exec.Command("/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
+		if err != nil {
+			macHardwareIDError = err
+			return
+		}
+		uuid, err := parseIOPlatformUUID(string(out))
+		if err != nil {
+			macHardwareIDError = err
+			return
+		}
+		macHardwareIDValue = hashWithNamespace(uuid)
+	})
+	return macHardwareIDValue, macHardwareIDError
+}
+
+// parseIOPlatformUUID picks the hardware UUID out of the output of ioreg, where
+// it is on a line like:
+//
+//	"IOPlatformUUID" = "9C1A2B3C-4D5E-6F70-8192-A3B4C5D6E7F8"
+func parseIOPlatformUUID(ioregOutput string) (string, error) {
+	for _, line := range strings.Split(ioregOutput, "\n") {
+		if !strings.Contains(line, `"IOPlatformUUID"`) {
+			continue
+		}
+		_, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		uuid := strings.Trim(strings.TrimSpace(value), `"`)
+		if uuid != "" {
+			return uuid, nil
+		}
+	}
+	return "", errors.New("IOPlatformUUID not found in ioreg output")
 }
 
 func containerID() (string, error) {

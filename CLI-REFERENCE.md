@@ -11,7 +11,7 @@ certkit-agent install    [--key REGISTRATION_KEY] [--service-name NAME] [--confi
 certkit-agent uninstall  [--service-name NAME] [--config PATH]
 certkit-agent bootstrap-config [--key REGISTRATION_KEY] [--service-name NAME] [--config PATH]   (Windows, MSI internal)
 certkit-agent msi-cleanup      [--config PATH]                                                  (Windows, MSI internal)
-certkit-agent run        [--key REGISTRATION_KEY] [--config PATH] [--once]
+certkit-agent run        [--key REGISTRATION_KEY] [--config PATH] [--once] [--log-file PATH]
 certkit-agent register   REGISTRATION_KEY [--config PATH]
 certkit-agent validate   [--config PATH]
 certkit-agent lock       [--config PATH]
@@ -21,8 +21,8 @@ certkit-agent version
 
 ## Defaults
 
-- Service name: `certkit-agent`
-- Default config path (Linux): `/etc/certkit-agent/config.json`
+- Service name: `certkit-agent`. On macOS the service name is the launchd label and defaults to `io.certkit.agent`.
+- Default config path (Linux, macOS): `/etc/certkit-agent/config.json`
 - Default config path (Windows): `C:\ProgramData\CertKit\certkit-agent\config.json`
 - `--service-name` and `--config` are optional and primarily for advanced/non-default deployments.
 
@@ -59,6 +59,12 @@ sudo certkit-agent install --key abc.xyz
 
 # Linux custom service/config
 sudo certkit-agent install --key abc.xyz --service-name edge-agent --config /opt/certkit/edge/config.json
+
+# macOS default install
+sudo certkit-agent install --key abc.xyz
+
+# macOS custom service/config (the service name is the launchd label)
+sudo certkit-agent install --key abc.xyz --service-name io.certkit.edge-agent --config /etc/certkit-edge-agent/config.json
 ```
 
 ```powershell
@@ -128,7 +134,7 @@ certkit-agent msi-cleanup [--config PATH]
 #### Synopsis
 
 ```text
-certkit-agent run [--key REGISTRATION_KEY] [--config PATH] [--once]
+certkit-agent run [--key REGISTRATION_KEY] [--config PATH] [--once] [--log-file PATH]
 ```
 
 #### Options
@@ -139,6 +145,8 @@ certkit-agent run [--key REGISTRATION_KEY] [--config PATH] [--once]
   - Optional. Advanced setup for non-default config path.
 - `--once`
   - Execute one poll and sync and exit.
+- `--log-file PATH` (Linux, macOS)
+  - Optional. Write logs to this file instead of stdout. The file is trimmed to its newest half once it grows past 5 MB. The macOS service runs with this option, because launchd keeps no log of its own; under systemd the journal keeps the logs.
 
 #### Behavior
 

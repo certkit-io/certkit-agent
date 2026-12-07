@@ -35,9 +35,16 @@ permissions:
   packages: write
 
 jobs:
-  # Builds all raw binaries (linux/amd64, linux/arm64, windows/amd64).
+  # Builds all raw binaries (linux/amd64, linux/arm64, darwin/arm64,
+  # darwin/amd64, windows/amd64).
   # Checksums are NOT generated here: signing in package-windows changes the
   # bytes, so the release job computes them over the final files.
+  #
+  # The macOS binaries are not signed with a Developer ID. They do not need to
+  # be for install.sh or for self-update: macOS only checks downloads that carry
+  # the quarantine flag, which neither curl nor the agent sets. The Apple
+  # silicon binary carries the ad-hoc signature the Go linker gives it, which
+  # macOS requires.
   build:
     runs-on: ubuntu-latest
     steps:

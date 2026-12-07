@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"log"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -73,6 +74,10 @@ func apacheConfigGlobs() []string {
 		}
 	}
 
+	if runtime.GOOS == "darwin" {
+		return macApacheConfigGlobs()
+	}
+
 	return []string{
 		"/etc/apache2/apache2.conf",
 		"/etc/apache2/conf-enabled/*.conf",
@@ -82,6 +87,62 @@ func apacheConfigGlobs() []string {
 		"/etc/httpd/conf.d/*.conf",
 		"/usr/local/etc/apache24/httpd.conf",
 	}
+}
+
+// macApacheConfigGlobs returns the main config file of each Apache found on a
+// Mac, plus the files that config includes. The Apache that ships with macOS
+// is configured in /etc/apache2; Homebrew's httpd in /opt/homebrew/etc/httpd on
+// Apple silicon and /usr/local/etc/httpd on Intel.
+//
+// Only included files are read, not every file in the extra folder. Each of
+// these Apaches comes with an extra/httpd-ssl.conf that names example
+// certificate paths and is switched off until the main config includes it.
+// Reading it anyway would report an Apache site on every Mac.
+func macApacheConfigGlobs() []string {
+	mainConfigs := []string{
+		"/etc/apache2/httpd.conf",
+		"/opt/homebrew/etc/httpd/httpd.conf",
+		"/usr/local/etc/httpd/httpd.conf",
+	}
+
+	globs := make([]string, 0)
+	for _, mainConfig := range mainConfigs {
+		globs = append(globs, mainConfig)
+
+		data, err := utils.ReadFileBytes(mainConfig)
+		if err != nil {
+			continue
+		}
+		for _, includePath := range apacheIncludePaths(string(data)) {
+			// Including a directory includes every file in it.
+			if info, err := os.Stat(includePath); err == nil && info.IsDir() {
+				includePath = includePath + "/*"
+			}
+			globs = append(globs, includePath)
+		}
+	}
+	return globs
+}
+
+// apacheIncludePaths returns the paths named by the Include and IncludeOptional
+// directives of an Apache config. A path may be a glob pattern. Relative paths
+// are left out: they are relative to ServerRoot, which is not known here.
+func apacheIncludePaths(config string) []string {
+	reInclude := regexp.MustCompile(`(?i)^\s*Include(?:Optional)?\s+(.+)$`)
+
+	paths := make([]string, 0)
+	for _, line := range strings.Split(config, "\n") {
+		match := reInclude.FindStringSubmatch(stripApacheComment(line))
+		if len(match) != 2 {
+			continue
+		}
+		path := cleanConfigValue(match[1])
+		if !strings.HasPrefix(path, "/") {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths
 }
 
 func parseApacheConfig(path string) ([]string, []string, []string, []string, error) {

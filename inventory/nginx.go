@@ -23,6 +23,11 @@ func (NginxProvider) Collect() ([]api.InventoryItem, error) {
 		"/etc/nginx/sites-available/*",
 		"/usr/local/etc/nginx/nginx.conf",
 		"/usr/local/etc/nginx/conf.d/*.conf",
+		// Homebrew on macOS: /opt/homebrew on Apple silicon, /usr/local on
+		// Intel. Its nginx.conf includes every file in the servers folder.
+		"/usr/local/etc/nginx/servers/*",
+		"/opt/homebrew/etc/nginx/nginx.conf",
+		"/opt/homebrew/etc/nginx/servers/*",
 	})
 	if err != nil {
 		return nil, err

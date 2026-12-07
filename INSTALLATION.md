@@ -1,6 +1,6 @@
 # Installation Guide
 
-This document describes supported installation and deployment patterns for `certkit-agent` on Linux, Windows, and Docker.
+This document describes supported installation and deployment patterns for `certkit-agent` on Linux, macOS, Windows, and Docker.
 
 For full command syntax and flags, see [CLI-REFERENCE.md](CLI-REFERENCE.md).
 
@@ -15,6 +15,12 @@ For full command syntax and flags, see [CLI-REFERENCE.md](CLI-REFERENCE.md).
   - [CLI Install Patterns](#cli-install-patterns-1)
   - [Verification](#verification-1)
   - [Uninstall](#uninstall-1)
+- [macOS](#macos)
+  - [launchd Install (Recommended)](#launchd-install-recommended)
+  - [What to Expect on macOS](#what-to-expect-on-macos)
+  - [CLI Install Patterns](#cli-install-patterns-2)
+  - [Verification](#verification-2)
+  - [Uninstall](#uninstall-2)
 - [Docker Sidecar](#docker-sidecar)
   - [Mode 1: Socket Exec](#mode-1-socket-exec)
   - [Mode 2: Watch and Reload](#mode-2-watch-and-reload)
@@ -197,6 +203,94 @@ CLI fallback (legacy script-based installs):
 ```powershell
 & "C:\Program Files\CertKit\bin\certkit-agent.exe" uninstall
 ```
+
+## macOS
+
+Supported on macOS 12 and later, on Apple silicon and Intel Macs.
+
+### launchd Install (Recommended)
+
+Use the hosted installer, with the same command as on Linux. It downloads the latest release for your Mac, verifies the checksum, installs the binary, creates the launchd service, and starts it.
+
+```bash
+sudo env REGISTRATION_KEY="your.registration_key_here" \
+bash -c 'curl -fsSL https://app.certkit.io/agent/latest/install.sh | bash'
+```
+
+Default paths and service name:
+- Service (launchd label): `io.certkit.agent`
+- Service definition: `/Library/LaunchDaemons/io.certkit.agent.plist`
+- Binary: `/usr/local/bin/certkit-agent`
+- Config: `/etc/certkit-agent/config.json`
+- Log file: `/var/log/certkit-agent.log`
+
+The agent runs as root, starts at boot, and is restarted by launchd whenever it exits.
+
+### What to Expect on macOS
+
+- **Background item notice.** macOS 13 and later shows a "Background Items Added" notification when the service is installed, and lists the agent under Login Items in System Settings. Switching it off there stops the agent from starting. On managed Macs, an MDM profile with a Managed Login Items rule for the label prefix `io.certkit.` approves it in advance.
+- **Update commands** run as root through `/bin/bash`, which is bash 3.2 on macOS. The service runs with this `PATH`, so tools installed by Homebrew are found, after the ones macOS ships:
+  `/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/local/sbin:/opt/homebrew/bin:/opt/homebrew/sbin`
+- **Protected locations.** macOS privacy protection applies to root services too. Writing certificates under `/etc`, `/usr/local`, `/opt/homebrew` or `/Library` works. Writing into a user's Desktop, Documents or Downloads folder, or onto a removable or network volume, can fail with "Operation not permitted" until `/usr/local/bin/certkit-agent` is given Full Disk Access in System Settings > Privacy & Security.
+- **File ownership.** When a configuration sets file ownership or permissions without naming a group, the group defaults to `wheel`, the macOS counterpart of the Linux `root` group.
+- **Code signing.** The macOS binaries are not signed with an Apple Developer ID. Installing with the script above works regardless, because macOS only checks downloads that carry its quarantine flag and `curl` does not set it. A binary downloaded with a browser does carry the flag and is blocked; use the installer script, or clear the flag with `xattr -d com.apple.quarantine <file>`.
+- **Private CA roots.** macOS does not let a background service change certificate trust settings, so the agent cannot install a private CA root into the trust store and reports it as unsupported. Install the root with an MDM configuration profile, or trust it by hand with `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain <root-ca.pem>`.
+- **Log file.** launchd keeps no log of its own, so the agent writes `/var/log/certkit-agent.log` and trims it to its newest half once it grows past 5 MB.
+
+### CLI Install Patterns
+
+Use these patterns when you manage the binary yourself. Put the binary outside your home folder first, for example in `/usr/local/bin`: the service runs it from wherever `install` was run, and macOS does not let a service run a program from Downloads, Documents or Desktop.
+
+Install with defaults:
+
+```bash
+sudo certkit-agent install --key YOUR_REGISTRATION_KEY
+```
+
+Install with custom service name and config path. On macOS the service name is the launchd label, and a service other than the default logs to `/var/log/<service-name>.log`:
+
+```bash
+sudo certkit-agent install \
+  --service-name io.certkit.edge-agent \
+  --config /etc/certkit-edge-agent/config.json \
+  --key YOUR_REGISTRATION_KEY
+```
+
+Run directly without launchd:
+
+```bash
+sudo certkit-agent run --config /etc/certkit-agent/config.json
+```
+
+### Verification
+
+```bash
+sudo launchctl print system/io.certkit.agent
+sudo tail -f /var/log/certkit-agent.log
+sudo certkit-agent validate
+```
+
+Restart the agent:
+
+```bash
+sudo launchctl kickstart -k system/io.certkit.agent
+```
+
+### Uninstall
+
+Remove the launchd service, config, log file, and binary for the target install, with a best-effort unregister call to CertKit:
+
+```bash
+sudo certkit-agent uninstall
+```
+
+If installed with non-default values, pass matching flags:
+
+```bash
+sudo certkit-agent uninstall --service-name io.certkit.edge-agent
+```
+
+Deployed certificates are left in place.
 
 ## Docker Sidecar
 
