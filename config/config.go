@@ -218,7 +218,9 @@ func LoadConfig(path string, version VersionInfo) (Config, error) {
 		cfg.Auth = &AuthCreds{
 			KeyPair: keyPair,
 		}
-		SaveConfig(&cfg, path)
+		if err := SaveConfig(&cfg, path); err != nil {
+			return cfg, fmt.Errorf("failed to save new keypair to config file %s: %w", path, err)
+		}
 	}
 
 	cfg.Version = version
