@@ -52,8 +52,12 @@ func SynchronizeCertificates(configChanges map[string]ConfigChange, forceSync bo
 			// Error statuses are re-sent every cycle, not just on transition,
 			// so a retried failure refreshes the message on the backend.
 			// Non-error statuses (e.g. WAITING_FOR_WINDOW on every poll) are
-			// only sent when the status changes.
-			if status.Status != "" && (status.Status != cfg.LastStatus || isErrorStatus(status.Status)) {
+			// only sent when the status changes, with one exception: a config
+			// that changes while it is already waiting for its window. The
+			// server set it back to PENDING_SYNC when the change was made, and
+			// it stays there until the agent reports a status again.
+			stillWaitingAfterChange := change.Changed && status.Status == statusWaitingWindow
+			if status.Status != "" && (status.Status != cfg.LastStatus || isErrorStatus(status.Status) || stillWaitingAfterChange) {
 				statuses = append(statuses, status)
 				if status.Status != cfg.LastStatus {
 					cfg.LastStatus = status.Status
