@@ -3,6 +3,8 @@ package utils
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 )
 
 func FileExists(path string) (bool, error) {
@@ -49,5 +51,17 @@ func WriteFileAtomic(path string, contents []byte, perm os.FileMode) error {
 		return cleanup(err)
 	}
 
-	return os.Rename(tmpName, path)
+	// A Windows file scanner can briefly block replacement. Retry the rename
+	// with the same temp file instead of writing another copy.
+	err = os.Rename(tmpName, path)
+	if runtime.GOOS == "windows" {
+		for delay := 100 * time.Millisecond; err != nil && delay <= time.Second; delay *= 2 {
+			time.Sleep(delay)
+			err = os.Rename(tmpName, path)
+		}
+	}
+	if err != nil {
+		_ = os.Remove(tmpName)
+	}
+	return err
 }
