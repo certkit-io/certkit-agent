@@ -29,6 +29,7 @@ type Config struct {
 	InventorySent             bool                       `json:"inventory_sent,omitempty"`
 	Auth                      *AuthCreds                 `json:"auth,omitempty"`
 	Version                   VersionInfo                `json:"-"`
+	SavePending               bool                       `json:"-"`
 }
 
 type BootstrapCreds struct {
@@ -169,7 +170,9 @@ func SaveConfig(cfg *Config, path string) error {
 	}
 	configBytes = append(configBytes, '\n')
 
-	return utils.WriteFileAtomic(path, configBytes, 0o600)
+	err = utils.WriteFileAtomic(path, configBytes, 0o600)
+	cfg.SavePending = err != nil
+	return err
 }
 
 func ReadConfigFile(path string) (Config, error) {

@@ -114,6 +114,13 @@ func DoRegistration() {
 }
 
 func PollForConfiguration(forceSync bool) (configChanges map[string]ConfigChange, err error) {
+	// Retry even if the server has no changes to send this time.
+	if config.CurrentConfig.SavePending {
+		if err := config.SaveConfig(&config.CurrentConfig, config.CurrentPath); err != nil {
+			log.Printf("Error retrying config save: %v", err)
+		}
+	}
+
 	response, err := api.PollForConfiguration(forceSync)
 	if err != nil {
 		return nil, err
@@ -169,7 +176,10 @@ func PollForConfiguration(forceSync bool) (configChanges map[string]ConfigChange
 		}
 	}
 
+	previous := config.CurrentConfig
 	if isLocked {
+		// Locked updates edit the slice in place.
+		config.CurrentConfig.CertificateConfigurations = slices.Clone(previous.CertificateConfigurations)
 		configChanges = applyLockedConfigUpdates(response.UpdatedCertificateConfigurations)
 	} else {
 		configChanges = detectChangedConfigs(config.CurrentConfig.CertificateConfigurations, response.UpdatedCertificateConfigurations)
@@ -190,6 +200,8 @@ func PollForConfiguration(forceSync bool) (configChanges map[string]ConfigChange
 	}
 
 	if err := config.SaveConfig(&config.CurrentConfig, config.CurrentPath); err != nil {
+		// Deployment is skipped on error. Let the next poll detect the change again.
+		config.CurrentConfig = previous
 		return nil, err
 	}
 
