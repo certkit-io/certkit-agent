@@ -319,7 +319,8 @@ func detectServiceStatus(serviceName string) serviceCheckResult {
 		}
 
 		unitName := serviceName + ".service"
-		out, err := exec.Command("systemctl", "show", unitName, "-p", "LoadState", "-p", "ActiveState", "--value").CombinedOutput()
+		// No "--value" (systemd 230+): lines come back as "LoadState=loaded".
+		out, err := exec.Command("systemctl", "show", unitName, "-p", "LoadState", "-p", "ActiveState").CombinedOutput()
 		text := strings.TrimSpace(string(out))
 		if err != nil {
 			lower := strings.ToLower(text + " " + err.Error())
@@ -333,10 +334,10 @@ func detectServiceStatus(serviceName string) serviceCheckResult {
 		loadState := "unknown"
 		activeState := "unknown"
 		if len(lines) > 0 && strings.TrimSpace(lines[0]) != "" {
-			loadState = strings.TrimSpace(lines[0])
+			loadState = strings.TrimPrefix(strings.TrimSpace(lines[0]), "LoadState=")
 		}
 		if len(lines) > 1 && strings.TrimSpace(lines[1]) != "" {
-			activeState = strings.TrimSpace(lines[1])
+			activeState = strings.TrimPrefix(strings.TrimSpace(lines[1]), "ActiveState=")
 		}
 		if strings.EqualFold(loadState, "not-found") {
 			return serviceCheckResult{Found: false}

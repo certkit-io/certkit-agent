@@ -78,8 +78,12 @@ func InstallLinux(args []string, defaultServiceName string) {
 	if err := runCmdLogged("systemctl", "daemon-reload"); err != nil {
 		log.Fatalf("systemctl daemon-reload failed: %v", err)
 	}
-	if err := runCmdLogged("systemctl", "enable", "--now", *serviceName+".service"); err != nil {
-		log.Fatalf("systemctl enable --now failed: %v", err)
+	// "enable --now" needs systemd 220+, so enable and start separately.
+	if err := runCmdLogged("systemctl", "enable", *serviceName+".service"); err != nil {
+		log.Fatalf("systemctl enable failed: %v", err)
+	}
+	if err := runCmdLogged("systemctl", "start", *serviceName+".service"); err != nil {
+		log.Fatalf("systemctl start failed: %v", err)
 	}
 
 	machineId, _ := utils.GetStableMachineID()
@@ -220,7 +224,16 @@ LogsDirectory=certkit-agent
 
 [Install]
 WantedBy=multi-user.target
-`, shellEscape(exePath), shellEscape(configPath))
+`, execPath(exePath), shellEscape(configPath))
+}
+
+// Old systemd (seen on 215) refuses a quoted executable path as "not absolute",
+// so the path is only quoted when it has to be.
+func execPath(s string) string {
+	if strings.ContainsAny(s, " \t\"'\\") {
+		return shellEscape(s)
+	}
+	return s
 }
 
 func shellEscape(s string) string {
