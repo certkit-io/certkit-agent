@@ -156,9 +156,31 @@ Test-Path ("Cert:\LocalMachine\My\" + $thumb)
 
 func importPfxToStore(pfxPath, password string) error {
 	script := fmt.Sprintf(`
-$pwd = ConvertTo-SecureString -String '%s' -AsPlainText -Force
-Import-PfxCertificate -FilePath '%s' -CertStoreLocation 'Cert:\LocalMachine\My' -Password $pwd | Out-Null
-`, escapePowerShellString(password), escapePowerShellString(pfxPath))
+$ErrorActionPreference = 'Stop'
+$pfxPath = '%s'
+$password = ConvertTo-SecureString -String '%s' -AsPlainText -Force
+Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation 'Cert:\LocalMachine\My' -Password $password | Out-Null
+
+# Schannel needs the intermediates locally when issuer downloads are blocked.
+try {
+    $pfx = Get-PfxData -FilePath $pfxPath -Password $password
+    if (-not $pfx.OtherCertificates) { return }
+
+    $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("CA","LocalMachine")
+    $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    foreach ($cert in $pfx.OtherCertificates) {
+        # Keep cross-signed CAs, even when their name contains "Root".
+        if ($cert.Subject -eq $cert.Issuer -or $cert.HasPrivateKey) { continue }
+        if (-not $cert.Extensions['2.5.29.19'].CertificateAuthority) { continue }
+        if (Test-Path "Cert:\LocalMachine\CA\$($cert.Thumbprint)") { continue }
+        $store.Add($cert)
+    }
+} catch {
+    Write-Warning "Could not install intermediate certificates: $($_.Exception.Message)"
+} finally {
+    if ($store) { $store.Close() }
+}
+`, escapePowerShellString(pfxPath), escapePowerShellString(password))
 	out, err := utils.RunPowerShell(script)
 	logPowerShellOutput("importPfxToStore", out)
 	return err
