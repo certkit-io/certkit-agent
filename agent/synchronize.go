@@ -40,14 +40,45 @@ func SynchronizeCertificates(configChanges map[string]ConfigChange, forceSync bo
 		cfg := &config.CurrentConfig.CertificateConfigurations[i]
 		change := configChanges[cfg.Id]
 
-		if !change.Changed && !forceSync && !isPendingWorkStatus(cfg.LastStatus) {
+		// A deployment was running when the agent last stopped, and nothing has
+		// changed since that would deploy again anyway. See markDeployStarted.
+		deployInterrupted := cfg.DeployStartedAt != nil && !change.Changed
+
+		// A change the agent accepted on an earlier run, but stopped before
+		// getting to, is still due. See markChangesPending. What it changed is
+		// no longer known, so the certificate is fetched and written again too.
+		if cfg.DeployPending && !change.Changed && !deployInterrupted {
+			log.Printf("Config %s has a change the agent stopped before synchronizing", cfg.Id)
+			change.Changed = true
+			change.FormatChanged = true
+		}
+
+		if !change.Changed && !forceSync && !isPendingWorkStatus(cfg.LastStatus) && !deployInterrupted {
 			continue
 		}
 		if change.Changed {
 			log.Printf("Config %s changed, synchronizing", cfg.Id)
 		}
 
-		status := synchronizeCertificate(*cfg, change)
+		var status api.AgentConfigStatusUpdate
+		deployFinished := false
+		if deployInterrupted {
+			status = interruptedDeployStatus(*cfg)
+		} else {
+			status = synchronizeCertificate(*cfg, change)
+			// The mark is set if this synchronization deployed anything. It
+			// has returned, so that deployment is over, whatever its result.
+			if cfg.DeployStartedAt != nil {
+				cfg.DeployStartedAt = nil
+				deployFinished = true
+				configDirty = true
+			}
+		}
+		// Either way, a pending change has now been dealt with.
+		if cfg.DeployPending {
+			cfg.DeployPending = false
+			configDirty = true
+		}
 		if status.ConfigId != "" {
 			// Error statuses are re-sent every cycle, not just on transition,
 			// so a retried failure refreshes the message on the backend.
@@ -63,6 +94,14 @@ func SynchronizeCertificates(configChanges map[string]ConfigChange, forceSync bo
 					cfg.LastStatus = status.Status
 					configDirty = true
 				}
+			}
+		}
+		// Save a finished deployment now rather than after the configurations
+		// that follow, so the mark only outlives a deployment the agent stopped
+		// in the middle of. A failed save is retried below.
+		if deployFinished {
+			if err := config.SaveConfig(&config.CurrentConfig, config.CurrentPath); err == nil {
+				configDirty = false
 			}
 		}
 	}
@@ -102,6 +141,99 @@ func isErrorStatus(status string) bool {
 	default:
 		return false
 	}
+}
+
+// deployInterruptedMessage is what the user sees for a deployment that was
+// still running when the agent stopped. %s is when that deployment started.
+const deployInterruptedMessage = "The agent stopped unexpectedly during this deployment (started %s), so it may be incomplete. " +
+	"This is often caused by antivirus or endpoint security (EDR) software terminating the certkit-agent process. " +
+	"A crash or an abrupt shutdown of the host can also cause it. " +
+	"The agent does not retry automatically, so re-run the deployment once the cause is resolved."
+
+// markDeployStarted records in config.json that a deployment of this
+// configuration is starting. SynchronizeCertificates removes the mark as soon
+// as the deployment returns, so a mark found on a later run means the agent
+// stopped partway through: it was killed, it crashed, or the host went down.
+// Without the mark, that later run would find the new certificate already in
+// place and report the deployment as synced, though it never finished.
+func markDeployStarted(configId string) {
+	for i := range config.CurrentConfig.CertificateConfigurations {
+		cfg := &config.CurrentConfig.CertificateConfigurations[i]
+		if cfg.Id != configId {
+			continue
+		}
+		startedAt := time.Now().UTC().Truncate(time.Second)
+		cfg.DeployStartedAt = &startedAt
+		if err := config.SaveConfig(&config.CurrentConfig, config.CurrentPath); err != nil {
+			// Deploy anyway: all that is lost is noticing an interruption of
+			// this one deployment.
+			log.Printf("Warning: could not record the start of the deployment in the config file (config=%s): %v", configId, err)
+		}
+		return
+	}
+}
+
+// interruptedDeployStatus is the failure reported for a configuration that
+// still carries the mark of a deployment the agent never finished. Nothing is
+// retried. Like any other failure, it stands until the deployment is re-run or
+// saved again on the server, or the certificate renews.
+func interruptedDeployStatus(cfg config.CertificateConfiguration) api.AgentConfigStatusUpdate {
+	startedAt := cfg.DeployStartedAt.UTC().Format("2006-01-02 15:04 UTC")
+	log.Printf("The agent stopped during the deployment started %s. Reporting it as failed; it will not be retried (config=%s).", startedAt, cfg.Id)
+	return api.AgentConfigStatusUpdate{
+		ConfigId:       cfg.Id,
+		LastStatusDate: time.Now().UTC(),
+		Status:         statusErrorUpdateCmd,
+		Message:        fmt.Sprintf(deployInterruptedMessage, startedAt),
+	}
+}
+
+// clearReportedInterruptedDeploys removes the marks SynchronizeCertificates
+// left in place: those of the interrupted deployments it just reported. It is
+// called once that report has reached the server, so a report that could not be
+// sent goes out again on the next poll instead of being lost.
+func clearReportedInterruptedDeploys() {
+	cleared := false
+	for i := range config.CurrentConfig.CertificateConfigurations {
+		cfg := &config.CurrentConfig.CertificateConfigurations[i]
+		if cfg.DeployStartedAt != nil {
+			cfg.DeployStartedAt = nil
+			cleared = true
+		}
+	}
+	if !cleared {
+		return
+	}
+	if err := config.SaveConfig(&config.CurrentConfig, config.CurrentPath); err != nil {
+		reportAgentError(err, "", "")
+	}
+}
+
+// maxDeployTime is the longest a deployment can still be running after it
+// started: the update command's time limit, plus time to fetch and write the
+// certificate and to collect the command's output.
+const maxDeployTime = updateCommandTimeout + 5*time.Minute
+
+// DeployMayBeRunning reports whether config.json shows a deployment that
+// started recently enough to still be running in another agent process. A
+// single run (`run --once`) checks it before doing anything. Cron can start
+// the next run while a slow deployment is still going, and that run would
+// otherwise take the other's deployment for an interrupted one and fail it.
+// The agent service has no such doubt: it is the only process deploying, so a
+// mark it finds when it starts is from a deployment that was cut short.
+func DeployMayBeRunning() bool {
+	for _, cfg := range config.CurrentConfig.CertificateConfigurations {
+		if cfg.DeployStartedAt == nil {
+			continue
+		}
+		// A start time in the future means the clock was changed, not that a
+		// deployment is running.
+		runningFor := time.Since(*cfg.DeployStartedAt)
+		if runningFor >= 0 && runningFor < maxDeployTime {
+			return true
+		}
+	}
+	return false
 }
 
 func synchronizeCertificate(cfg config.CertificateConfiguration, change ConfigChange) api.AgentConfigStatusUpdate {
@@ -183,6 +315,10 @@ func synchronizeCertificate(cfg config.CertificateConfiguration, change ConfigCh
 		status.Status = statusWaitingWindow
 		status.Message = "Waiting for deploy window to finish synchronization."
 		return status
+	}
+
+	if shouldFetch || needsApply {
+		markDeployStarted(cfg.Id)
 	}
 
 	if shouldFetch {

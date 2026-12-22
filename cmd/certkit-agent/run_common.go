@@ -58,6 +58,10 @@ func runAgent(opts runOptions) {
 	}
 
 	if opts.runOnce {
+		if agent.DeployMayBeRunning() {
+			log.Printf("A deployment may still be running in another certkit-agent process; skipping this run")
+			return
+		}
 		agent.PollAndSync(true)
 		log.Printf("certkit-agent single run complete")
 		return

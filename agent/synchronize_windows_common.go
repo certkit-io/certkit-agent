@@ -59,6 +59,10 @@ func synchronizeWindowsServiceCert(cfg config.CertificateConfiguration, change C
 		return status
 	}
 
+	if shouldFetch || shouldApply {
+		markDeployStarted(cfg.Id)
+	}
+
 	importedPfx := false
 	if shouldFetch {
 		log.Printf("Fetching new %s PFX for config %s and certificate %s", svc.serviceName, cfg.Id, cfg.CertificateId)
