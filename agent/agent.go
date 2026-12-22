@@ -72,6 +72,8 @@ func PollAndSync(forceSync bool) {
 	if len(statuses) > 0 {
 		if err := api.UpdateConfigStatus(statuses); err != nil {
 			reportAgentError(fmt.Errorf("update status: %w", err), "", "")
+		} else {
+			clearReportedInterruptedDeploys()
 		}
 	}
 
@@ -186,6 +188,7 @@ func PollForConfiguration(forceSync bool) (configChanges map[string]ConfigChange
 		preserveUnresolvedStatuses(config.CurrentConfig.CertificateConfigurations, response.UpdatedCertificateConfigurations)
 		config.CurrentConfig.CertificateConfigurations = response.UpdatedCertificateConfigurations
 	}
+	markChangesPending(configChanges)
 
 	hasChanges := false
 	for _, c := range configChanges {
@@ -259,6 +262,25 @@ func preserveUnresolvedStatuses(previousConfigurations, incomingConfigurations [
 		}
 		if isUnresolvedStatus(prev.LastStatus) {
 			incomingConfigurations[i].LastStatus = prev.LastStatus
+		}
+		// The server's list knows nothing of work the agent stopped in the
+		// middle of, so that carries over as well: a change it had not got to
+		// yet, and a deployment it never finished.
+		incomingConfigurations[i].DeployPending = prev.DeployPending
+		incomingConfigurations[i].DeployStartedAt = prev.DeployStartedAt
+	}
+}
+
+// markChangesPending flags each changed configuration before the poll response
+// is saved to config.json. SynchronizeCertificates removes the flag once the
+// configuration has been through synchronization. If the agent stops before
+// then, the next run finds the flag and still deploys the change; from the
+// saved configuration alone it could no longer tell that anything had changed.
+func markChangesPending(configChanges map[string]ConfigChange) {
+	for i := range config.CurrentConfig.CertificateConfigurations {
+		cfg := &config.CurrentConfig.CertificateConfigurations[i]
+		if configChanges[cfg.Id].Changed {
+			cfg.DeployPending = true
 		}
 	}
 }
