@@ -14,6 +14,7 @@ import (
 	"log"
 	"math/big"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -288,7 +289,7 @@ func checkDomainMonitor(monitor config.DomainMonitorConfig, roots *x509.CertPool
 	if verifyErr != nil {
 		log.Printf("Host monitor %s (%s:%d, remote %s): certificate chain verification failed: %v", monitor.DomainId, monitor.DomainName, monitor.Port, remoteIP, verifyErr)
 	}
-	reportedChain := verifiedChainForReport(leaf, verifyOptions, chains, verifyErr)
+	reportedChain := verifiedChainForReport(peerCertificates, verifyOptions, chains, verifyErr)
 	if verifyErr == nil {
 		anchor := reportedChain[len(reportedChain)-1]
 		log.Printf("Host monitor %s (%s:%d, remote %s): certificate chain verified; reporting %d certificates, trust anchor %q (SHA-256 %X)", monitor.DomainId, monitor.DomainName, monitor.Port, remoteIP, len(reportedChain), anchor.Subject.String(), sha256.Sum256(anchor.Raw))
@@ -366,10 +367,11 @@ func remoteIPOf(conn net.Conn) string {
 // rebuilds the chain from it and judges expiry and key usage itself, so when
 // Verify failed only on those, it verifies again at a moment the leaf was
 // valid and for any usage, purely to find the path to a trusted root. That
-// second verification never changes the monitoring result.
-func verifiedChainForReport(leaf *x509.Certificate, options x509.VerifyOptions, chains [][]*x509.Certificate, verifyErr error) []*x509.Certificate {
+// second verification never changes the monitoring result. served is the
+// certificates the server sent, leaf first.
+func verifiedChainForReport(served []*x509.Certificate, options x509.VerifyOptions, chains [][]*x509.Certificate, verifyErr error) []*x509.Certificate {
 	if verifyErr == nil {
-		return preferredVerifiedChain(chains)
+		return preferredVerifiedChain(chains, served)
 	}
 
 	var invalidErr x509.CertificateInvalidError
@@ -380,26 +382,48 @@ func verifiedChainForReport(leaf *x509.Certificate, options x509.VerifyOptions, 
 		return nil
 	}
 
+	leaf := served[0]
 	options.KeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageAny}
 	options.CurrentTime = leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore) / 2)
 	relaxedChains, err := leaf.Verify(options)
 	if err != nil {
 		return nil
 	}
-	return preferredVerifiedChain(relaxedChains)
+	return preferredVerifiedChain(relaxedChains, served)
 }
 
 // Go may return a chain ending at a trusted intermediate before one reaching
 // a root. The server's CustomRootTrust verifier needs the latter when available.
 // Only select among verified chains; never add an unverified issuer.
-func preferredVerifiedChain(chains [][]*x509.Certificate) []*x509.Certificate {
+//
+// Several chains can reach a root: a server may send ISRG Root X2 cross-signed
+// by ISRG Root X1 while this host also trusts X2 itself. Take the one that uses
+// the most certificates the server sent, so the report shows what it serves.
+// Not simply the longest: Windows can add cross-signed certificates of its own,
+// and the server would report those as missing from the handshake. Expired ones
+// don't count: an expired leaf is verified at a past moment, when a path that
+// has since expired was still good.
+func preferredVerifiedChain(chains [][]*x509.Certificate, served []*x509.Certificate) []*x509.Certificate {
+	preferred := chains[0]
+	mostServed := -1
 	for _, chain := range chains {
 		anchor := chain[len(chain)-1]
-		if bytes.Equal(anchor.RawSubject, anchor.RawIssuer) {
-			return chain
+		if !bytes.Equal(anchor.RawSubject, anchor.RawIssuer) {
+			continue
+		}
+
+		servedCount := 0
+		for _, cert := range chain {
+			if slices.ContainsFunc(served, cert.Equal) && time.Now().Before(cert.NotAfter) {
+				servedCount++
+			}
+		}
+		if servedCount > mostServed {
+			preferred = chain
+			mostServed = servedCount
 		}
 	}
-	return chains[0]
+	return preferred
 }
 
 // monitorKeyUsages returns the usages the served certificate must be valid
