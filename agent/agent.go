@@ -21,6 +21,7 @@ type ConfigChange struct {
 	Changed       bool     // true when the config differs from the previous version
 	FormatChanged bool     // true when format-related fields changed (AllInOne, IsPfx, ConfigType, destinations)
 	StaleFiles    []string // old file paths that should be removed after writing the new format
+	IgnoreWindow  bool     // true when a run requested in CertKit asked to skip the deploy window this one time
 }
 
 // updateVarsMap holds per-config update variables in memory only. Values are
@@ -232,19 +233,51 @@ func applyLockedConfigUpdates(updated []config.CertificateConfiguration) map[str
 			continue
 		}
 
+		change := ConfigChange{}
 		if current.LatestCertificateSha1 != incoming.LatestCertificateSha1 {
 			current.LatestCertificateSha1 = incoming.LatestCertificateSha1
 			current.LastCertificateUpdateDate = incoming.LastCertificateUpdateDate
+			change.Changed = true
+		}
+
+		// A run request deploys the configuration this host already has. Only
+		// the request itself is taken from the server's copy.
+		if runRequested(*current, incoming) {
+			logRunRequested(incoming)
+			change.Changed = true
+			change.IgnoreWindow = incoming.RunIgnoreWindow
+		}
+		current.RunRequestedDate = incoming.RunRequestedDate
+		current.RunIgnoreWindow = incoming.RunIgnoreWindow
+
+		if change.Changed {
 			// Mirror the unlocked path, where the incoming configs replace the
 			// local list and reset LastStatus
 			if !isUnresolvedStatus(current.LastStatus) {
 				current.LastStatus = ""
 			}
-			changedIDs[current.Id] = ConfigChange{Changed: true}
+			changedIDs[current.Id] = change
 		}
 	}
 
 	return changedIDs
+}
+
+// runRequested reports whether the server's copy of a configuration carries a
+// run request this agent has not accepted yet. Each request has its own date.
+// The agent keeps the date of the one it accepted last and sends it back with
+// every poll, so a request runs the deployment once, however many poll
+// responses carry it.
+func runRequested(local, incoming config.CertificateConfiguration) bool {
+	return incoming.RunRequestedDate != nil && !timePtrEqual(local.RunRequestedDate, incoming.RunRequestedDate)
+}
+
+func logRunRequested(incoming config.CertificateConfiguration) {
+	if incoming.RunIgnoreWindow {
+		log.Printf("Config %s: a run was requested in CertKit, set to ignore the deploy window this one time", incoming.Id)
+	} else {
+		log.Printf("Config %s: a run was requested in CertKit", incoming.Id)
+	}
 }
 
 func preserveUnresolvedStatuses(previousConfigurations, incomingConfigurations []config.CertificateConfiguration) {
@@ -315,6 +348,14 @@ func detectChangedConfigs(previousConfigurations, incomingConfigurations []confi
 			changed = true
 		}
 
+		// A run request deploys the configuration again, changed or not.
+		ignoreWindow := false
+		if runRequested(prev, incoming) {
+			logRunRequested(incoming)
+			changed = true
+			ignoreWindow = incoming.RunIgnoreWindow
+		}
+
 		formatChanged := prev.AllInOne != incoming.AllInOne ||
 			prev.IsPfx != incoming.IsPfx ||
 			!strings.EqualFold(prev.ConfigType, incoming.ConfigType) ||
@@ -362,6 +403,7 @@ func detectChangedConfigs(previousConfigurations, incomingConfigurations []confi
 			Changed:       changed,
 			FormatChanged: formatChanged,
 			StaleFiles:    staleFiles,
+			IgnoreWindow:  ignoreWindow,
 		}
 	}
 

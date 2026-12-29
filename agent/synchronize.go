@@ -249,6 +249,14 @@ func synchronizeCertificate(cfg config.CertificateConfiguration, change ConfigCh
 		status.Message = fmt.Sprintf("Skipped by invalid update_window: %s", cfg.UpdateWindow)
 		return status
 	}
+	// A run requested in CertKit can ask to skip the window. That holds for
+	// this synchronization only: the window itself is left as it is.
+	ignoringWindow := !allowed && change.IgnoreWindow
+	if ignoringWindow {
+		log.Printf("Synchronizing config %s outside deploy window %q: the run requested in CertKit ignores the window this one time.", cfg.Id, cfg.UpdateWindow)
+		allowed = true
+	}
+
 	// Outside the window, a config with known work (it changed, or it is
 	// already waiting) waits right away. A force sync, which every agent
 	// start performs, brings configs here with no known work; those only
@@ -263,7 +271,7 @@ func synchronizeCertificate(cfg config.CertificateConfiguration, change ConfigCh
 		status.Status = statusWaitingWindow
 		status.Message = "Waiting for deploy window to finish synchronization."
 		return status
-	} else if cfg.LastStatus == statusWaitingWindow {
+	} else if cfg.LastStatus == statusWaitingWindow && !ignoringWindow {
 		log.Printf("Inside deploy window: %q. Beginning synchronization checks.", cfg.UpdateWindow)
 	}
 
@@ -405,7 +413,7 @@ func synchronizeCertificate(cfg config.CertificateConfiguration, change ConfigCh
 			if !needsFetch && change.Changed {
 				log.Print("Running update cmd due to configuration change...")
 			}
-			if resumeApply {
+			if resumeApply && !ignoringWindow {
 				log.Print("Running update command inside deploy window...")
 			}
 			if commandOutput, err := runUpdateCommand(cfg, getUpdateVariables(cfg.Id)); err != nil {

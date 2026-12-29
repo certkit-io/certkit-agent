@@ -99,6 +99,7 @@ A new config is created automatically if missing. Configs are agent-instance spe
 Agent lock file:
 - Lock file path is `<config>.lock` (for example `/etc/certkit-agent/config.json.lock`).
 - While lock file is present, poll updates only change `last_certificate_update_date` and `latest_certificate_sha1`.
+- A run requested in the CertKit app is still honored while locked. It re-runs the deployment with the configuration already on the host, and can skip the deploy window for that one run.
 - Remove lock with `certkit-agent unlock` (or by deleting the lock file).
 
 ## Platform Support

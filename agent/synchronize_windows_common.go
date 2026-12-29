@@ -51,8 +51,8 @@ func synchronizeWindowsServiceCert(cfg config.CertificateConfiguration, change C
 	shouldApply := needsFetch || change.Changed || resumeApply
 
 	// Only a force sync with no known work gets this far outside the window
-	// (see synchronizeCertificate).
-	if (shouldFetch || shouldApply) && outsideDeployWindow(cfg.UpdateWindow) {
+	// (see synchronizeCertificate), or a requested run that ignores it.
+	if (shouldFetch || shouldApply) && !change.IgnoreWindow && outsideDeployWindow(cfg.UpdateWindow) {
 		log.Printf("Waiting on %s synchronization for config %s: certificate is not in the store, outside deploy window: %q", svc.serviceName, cfg.Id, cfg.UpdateWindow)
 		status.Status = statusWaitingWindow
 		status.Message = "Waiting for deploy window to finish synchronization."

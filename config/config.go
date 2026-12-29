@@ -57,8 +57,10 @@ type CertificateConfiguration struct {
 	LastCertificateUpdateDate   *time.Time `json:"last_certificate_update_date,omitempty"`
 	LatestCertificateSha1       string     `json:"latest_certificate_sha1,omitempty"`
 	LastStatus                  string     `json:"last_status,omitempty"`
-	DeployPending               bool       `json:"deploy_pending,omitempty"`    // a change from the server that has not been synchronized yet
-	DeployStartedAt             *time.Time `json:"deploy_started_at,omitempty"` // set while a deployment is running
+	DeployPending               bool       `json:"deploy_pending,omitempty"`     // a change from the server that has not been synchronized yet
+	DeployStartedAt             *time.Time `json:"deploy_started_at,omitempty"`  // set while a deployment is running
+	RunRequestedDate            *time.Time `json:"run_requested_date,omitempty"` // the latest "run" a user asked for in CertKit; a date not seen before runs the deployment once
+	RunIgnoreWindow             bool       `json:"run_ignore_window,omitempty"`  // that request asked to skip the deploy window; only read when the request arrives, never from this file
 	PemDestination              string     `json:"pem_destination,omitempty"`
 	KeyDestination              string     `json:"key_destination,omitempty"`
 	ChainDestination            string     `json:"chain_destination,omitempty"`

@@ -15,6 +15,7 @@ The goal is a codebase that is approachable and reliable. **Simple, procedural, 
 3. **Polling & sync**
    - `api.PollForConfiguration` returns certificate config updates.
    - `agent.SynchronizeCertificates` fetches new certs and writes them to the configured destinations.
+   - A configuration in the poll response can carry a run request (`run_requested_date`, `run_ignore_window`): a user asked in the app for the deployment to run again. A date the agent has not seen before runs it once, on a locked agent too (with the configuration the host already has), and `run_ignore_window` skips the deploy window for that run only. The agent keeps the date and sends it back with every poll.
 4. **Deployment**
    - `runUpdateCommand` executes a command to reload/restart services after cert updates.
 5. **Inventory**

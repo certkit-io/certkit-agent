@@ -1251,3 +1251,314 @@ func TestUpdateVariableStoreRoundTripAndReplace(t *testing.T) {
 		t.Fatalf("nil setter should clear, got %+v", got)
 	}
 }
+
+func TestDetectChangedConfigs_RunRequestTriggersChange(t *testing.T) {
+	for _, ignoreWindow := range []bool{false, true} {
+		result := detectChangedConfigs(
+			[]config.CertificateConfiguration{
+				{Id: "a", LastConfigurationUpdateDate: timePtr(baseTime), LatestCertificateSha1: "abc", PemDestination: "/a.pem"},
+			},
+			[]config.CertificateConfiguration{
+				{Id: "a", LastConfigurationUpdateDate: timePtr(baseTime), LatestCertificateSha1: "abc", PemDestination: "/a.pem", RunRequestedDate: timePtr(newTime), RunIgnoreWindow: ignoreWindow},
+			},
+		)
+
+		assertConfigChange(t, result, "a", true, false, nil)
+		if got := result["a"].IgnoreWindow; got != ignoreWindow {
+			t.Fatalf("IgnoreWindow = %t, want %t", got, ignoreWindow)
+		}
+	}
+}
+
+func TestDetectChangedConfigs_RunRequestIsActedOnOnce(t *testing.T) {
+	accepted := config.CertificateConfiguration{
+		Id: "a", LastConfigurationUpdateDate: timePtr(baseTime), LatestCertificateSha1: "abc", PemDestination: "/a.pem",
+		RunRequestedDate: timePtr(newTime), RunIgnoreWindow: true,
+	}
+
+	// The server keeps the request on the configuration, so every full poll
+	// response carries it again.
+	result := detectChangedConfigs(
+		[]config.CertificateConfiguration{accepted},
+		[]config.CertificateConfiguration{accepted},
+	)
+	assertConfigChange(t, result, "a", false, false, nil)
+	if result["a"].IgnoreWindow {
+		t.Fatalf("IgnoreWindow = true for a request that was already accepted")
+	}
+
+	// A renewal after it is an ordinary change. It must wait for the window
+	// even though the request it arrives with was one that ignored it.
+	renewed := accepted
+	renewed.LatestCertificateSha1 = "def"
+	result = detectChangedConfigs(
+		[]config.CertificateConfiguration{accepted},
+		[]config.CertificateConfiguration{renewed},
+	)
+	assertConfigChange(t, result, "a", true, false, nil)
+	if result["a"].IgnoreWindow {
+		t.Fatalf("IgnoreWindow = true for a renewal, want it only for the run request itself")
+	}
+}
+
+func TestDetectChangedConfigs_RunRequestRemovedIsNotAChange(t *testing.T) {
+	result := detectChangedConfigs(
+		[]config.CertificateConfiguration{
+			{Id: "a", LatestCertificateSha1: "abc", PemDestination: "/a.pem", RunRequestedDate: timePtr(newTime), RunIgnoreWindow: true},
+		},
+		[]config.CertificateConfiguration{
+			{Id: "a", LatestCertificateSha1: "abc", PemDestination: "/a.pem"},
+		},
+	)
+
+	assertConfigChange(t, result, "a", false, false, nil)
+	if result["a"].IgnoreWindow {
+		t.Fatalf("IgnoreWindow = true with no run request")
+	}
+}
+
+func TestDetectChangedConfigs_NewConfigNeverIgnoresTheWindow(t *testing.T) {
+	// A configuration the agent has not seen before deploys as any new one
+	// does. A request already on it was not made for this deployment.
+	result := detectChangedConfigs(
+		[]config.CertificateConfiguration{},
+		[]config.CertificateConfiguration{
+			{Id: "a", PemDestination: "/a.pem", RunRequestedDate: timePtr(newTime), RunIgnoreWindow: true},
+		},
+	)
+
+	assertConfigChange(t, result, "a", true, false, nil)
+	if result["a"].IgnoreWindow {
+		t.Fatalf("IgnoreWindow = true for a new configuration")
+	}
+}
+
+func TestApplyLockedConfigUpdates_RunRequestRunsTheLockedConfiguration(t *testing.T) {
+	previousConfig := config.CurrentConfig
+	t.Cleanup(func() {
+		config.CurrentConfig = previousConfig
+	})
+
+	locked := config.CertificateConfiguration{
+		Id:                          "a",
+		LastConfigurationUpdateDate: timePtr(baseTime),
+		LatestCertificateSha1:       "abc",
+		PemDestination:              "/locked.pem",
+		UpdateWindow:                "days=Sat|time=01:00-02:00",
+		UpdateCmd:                   "locked command",
+		LastStatus:                  statusSynced,
+	}
+	config.CurrentConfig = config.Config{
+		CertificateConfigurations: []config.CertificateConfiguration{locked},
+	}
+
+	// Everything else about the server's copy differs, as it would after the
+	// configuration was edited in the app while the agent was locked.
+	fromServer := config.CertificateConfiguration{
+		Id:                          "a",
+		LastConfigurationUpdateDate: timePtr(newTime),
+		LatestCertificateSha1:       "abc",
+		PemDestination:              "/changed.pem",
+		UpdateWindow:                "",
+		UpdateCmd:                   "changed command",
+		RunRequestedDate:            timePtr(newTime),
+	}
+
+	result := applyLockedConfigUpdates([]config.CertificateConfiguration{fromServer})
+
+	assertConfigChange(t, result, "a", true, false, nil)
+	if result["a"].IgnoreWindow {
+		t.Fatalf("IgnoreWindow = true, want false for a request that did not ask for it")
+	}
+
+	got := config.CurrentConfig.CertificateConfigurations[0]
+	if got.RunRequestedDate == nil || !got.RunRequestedDate.Equal(newTime) {
+		t.Fatalf("RunRequestedDate = %v, want %v kept so the request is not acted on again", got.RunRequestedDate, newTime)
+	}
+	if got.LastStatus != "" {
+		t.Fatalf("LastStatus = %q, want empty (SYNCED must reset so the result of the run is reported)", got.LastStatus)
+	}
+	if got.PemDestination != locked.PemDestination || got.UpdateWindow != locked.UpdateWindow || got.UpdateCmd != locked.UpdateCmd {
+		t.Fatalf("locked configuration changed: %+v", got)
+	}
+	if !got.LastConfigurationUpdateDate.Equal(baseTime) {
+		t.Fatalf("LastConfigurationUpdateDate = %v, want %v left alone", got.LastConfigurationUpdateDate, baseTime)
+	}
+
+	// The same response again, as the server sends until it sees the date
+	// come back, changes nothing.
+	config.CurrentConfig.CertificateConfigurations[0].LastStatus = statusSynced
+	result = applyLockedConfigUpdates([]config.CertificateConfiguration{fromServer})
+	if len(result) != 0 {
+		t.Fatalf("len(result) = %d on a repeated run request, want 0", len(result))
+	}
+	if got := config.CurrentConfig.CertificateConfigurations[0].LastStatus; got != statusSynced {
+		t.Fatalf("LastStatus = %q after a repeated run request, want %q", got, statusSynced)
+	}
+}
+
+func TestApplyLockedConfigUpdates_RunRequestCanIgnoreTheWindowOnce(t *testing.T) {
+	previousConfig := config.CurrentConfig
+	t.Cleanup(func() {
+		config.CurrentConfig = previousConfig
+	})
+
+	config.CurrentConfig = config.Config{
+		CertificateConfigurations: []config.CertificateConfiguration{
+			{Id: "a", LatestCertificateSha1: "abc", LastStatus: statusWaitingWindow},
+		},
+	}
+
+	result := applyLockedConfigUpdates([]config.CertificateConfiguration{
+		{Id: "a", LatestCertificateSha1: "abc", RunRequestedDate: timePtr(newTime), RunIgnoreWindow: true},
+	})
+
+	assertConfigChange(t, result, "a", true, false, nil)
+	if !result["a"].IgnoreWindow {
+		t.Fatalf("IgnoreWindow = false, want true")
+	}
+	if got := config.CurrentConfig.CertificateConfigurations[0].LastStatus; got != statusWaitingWindow {
+		t.Fatalf("LastStatus = %q, want %q preserved", got, statusWaitingWindow)
+	}
+
+	// The certificate renews later. The response still carries the old
+	// request, and the renewal must not inherit its permission.
+	result = applyLockedConfigUpdates([]config.CertificateConfiguration{
+		{Id: "a", LatestCertificateSha1: "def", RunRequestedDate: timePtr(newTime), RunIgnoreWindow: true},
+	})
+
+	assertConfigChange(t, result, "a", true, false, nil)
+	if result["a"].IgnoreWindow {
+		t.Fatalf("IgnoreWindow = true for a renewal, want it only for the run request itself")
+	}
+}
+
+func TestApplyLockedConfigUpdates_RunRequestRemovedIsNotAChange(t *testing.T) {
+	previousConfig := config.CurrentConfig
+	t.Cleanup(func() {
+		config.CurrentConfig = previousConfig
+	})
+
+	config.CurrentConfig = config.Config{
+		CertificateConfigurations: []config.CertificateConfiguration{
+			{Id: "a", LatestCertificateSha1: "abc", LastStatus: statusSynced, RunRequestedDate: timePtr(newTime), RunIgnoreWindow: true},
+		},
+	}
+
+	result := applyLockedConfigUpdates([]config.CertificateConfiguration{
+		{Id: "a", LatestCertificateSha1: "abc"},
+	})
+
+	if len(result) != 0 {
+		t.Fatalf("len(result) = %d, want 0", len(result))
+	}
+	// The agent sends back what the server has, or the server would see a
+	// difference on every poll.
+	if got := config.CurrentConfig.CertificateConfigurations[0]; got.RunRequestedDate != nil || got.RunIgnoreWindow {
+		t.Fatalf("RunRequestedDate = %v, RunIgnoreWindow = %t, want both cleared to match the server", got.RunRequestedDate, got.RunIgnoreWindow)
+	}
+}
+
+func TestSynchronizeCertificates_RunRequestIgnoringWindowDeploysOutsideIt(t *testing.T) {
+	previousConfig := config.CurrentConfig
+	previousPath := config.CurrentPath
+	t.Cleanup(func() {
+		config.CurrentConfig = previousConfig
+		config.CurrentPath = previousPath
+	})
+
+	// Whether the config was synced, failing, or already waiting for its
+	// window, a requested run that ignores the window deploys right away.
+	for _, lastStatus := range []string{"", statusErrorUpdateCmd, statusWaitingWindow} {
+		ranPath := filepath.Join(t.TempDir(), "ran.json")
+		config.CurrentPath = filepath.Join(t.TempDir(), "config.json")
+
+		cfg := upToDateConfig(t)
+		cfg.UpdateWindow = windowExcludingToday()
+		cfg.LastStatus = lastStatus
+		// "cp" works in both bash and Windows PowerShell.
+		cfg.UpdateCmd = "cp '" + config.CurrentPath + "' '" + ranPath + "'"
+		config.CurrentConfig = config.Config{
+			CertificateConfigurations: []config.CertificateConfiguration{cfg},
+		}
+
+		changes := map[string]ConfigChange{"a": {Changed: true, IgnoreWindow: true}}
+		markChangesPending(changes)
+
+		statuses := SynchronizeCertificates(changes, false)
+
+		if len(statuses) != 1 || statuses[0].Status != statusSynced {
+			t.Fatalf("last status %q: statuses = %+v, want a single %s", lastStatus, statuses, statusSynced)
+		}
+		if _, err := os.Stat(ranPath); err != nil {
+			t.Fatalf("last status %q: the update command did not run: %v", lastStatus, err)
+		}
+		if got := config.CurrentConfig.CertificateConfigurations[0].UpdateWindow; got != cfg.UpdateWindow {
+			t.Fatalf("last status %q: UpdateWindow = %q, want %q left as it was", lastStatus, got, cfg.UpdateWindow)
+		}
+
+		// The permission was for that run only. The next change waits.
+		statuses = SynchronizeCertificates(map[string]ConfigChange{"a": {Changed: true}}, false)
+		if len(statuses) != 1 || statuses[0].Status != statusWaitingWindow {
+			t.Fatalf("last status %q: statuses after the run = %+v, want a single %s", lastStatus, statuses, statusWaitingWindow)
+		}
+	}
+}
+
+func TestSynchronizeCertificates_RunRequestWithoutIgnoreWaitsForWindow(t *testing.T) {
+	previousConfig := config.CurrentConfig
+	previousPath := config.CurrentPath
+	t.Cleanup(func() {
+		config.CurrentConfig = previousConfig
+		config.CurrentPath = previousPath
+	})
+
+	ranPath := filepath.Join(t.TempDir(), "ran.json")
+	config.CurrentPath = filepath.Join(t.TempDir(), "config.json")
+
+	cfg := upToDateConfig(t)
+	cfg.UpdateWindow = windowExcludingToday()
+	cfg.UpdateCmd = "cp '" + config.CurrentPath + "' '" + ranPath + "'"
+	config.CurrentConfig = config.Config{
+		CertificateConfigurations: []config.CertificateConfiguration{cfg},
+	}
+
+	statuses := SynchronizeCertificates(map[string]ConfigChange{"a": {Changed: true}}, false)
+
+	if len(statuses) != 1 || statuses[0].Status != statusWaitingWindow {
+		t.Fatalf("statuses = %+v, want a single %s", statuses, statusWaitingWindow)
+	}
+	if _, err := os.Stat(ranPath); err == nil {
+		t.Fatalf("the update command ran outside the deploy window")
+	}
+}
+
+func TestSynchronizeCertificates_InterruptedRunDoesNotKeepIgnoringTheWindow(t *testing.T) {
+	previousConfig := config.CurrentConfig
+	previousPath := config.CurrentPath
+	t.Cleanup(func() {
+		config.CurrentConfig = previousConfig
+		config.CurrentPath = previousPath
+	})
+
+	// The agent accepted a run that ignores the window and stopped before it
+	// got to it. What is left in config.json is a pending change and the
+	// request it came from. The next start deploys the pending change, but
+	// within the window: the permission to ignore it is not kept.
+	cfg := upToDateConfig(t)
+	cfg.UpdateWindow = windowExcludingToday()
+	cfg.DeployPending = true
+	cfg.RunRequestedDate = timePtr(newTime)
+	cfg.RunIgnoreWindow = true
+
+	config.CurrentPath = filepath.Join(t.TempDir(), "config.json")
+	config.CurrentConfig = config.Config{
+		CertificateConfigurations: []config.CertificateConfiguration{cfg},
+	}
+
+	statuses := SynchronizeCertificates(nil, true)
+
+	if len(statuses) != 1 || statuses[0].Status != statusWaitingWindow {
+		t.Fatalf("statuses = %+v, want a single %s", statuses, statusWaitingWindow)
+	}
+}

@@ -248,6 +248,7 @@ certkit-agent lock [--config PATH]
 
 - Creates `<config>.lock` next to the config file (for example `config.json.lock`).
 - When locked, server updates are restricted to certificate updates. No new configuration changes or update command modifications are allowed from the CertKit app.  This is a security feature to prevent unexpected changes from the app itself once everything is setup and working.
+- A user can still ask the CertKit app to run a deployment again on a locked agent. The agent runs the configuration it already has; nothing about it is changed. That one run can be set to ignore the deploy window.
 
 #### Examples
 

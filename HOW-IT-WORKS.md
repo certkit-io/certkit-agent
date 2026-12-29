@@ -77,6 +77,7 @@ Hosts marked as internal in CertKit can be assigned to a specific agent, which t
 - This prevents unexpected changes to update commands by other users, and ensures configurations keep working.
 - Locking is a single button push in the CertKit UI
 - Once locked, the agent will no longer accept configuration updates from the application.  It will still update certifcates as they renew, but users in the UI will be unable to add, edit, or remove configurations from the agent.
+- A locked agent still runs a deployment again when a user asks for that in the CertKit UI (for example after a failed deployment).  It runs the configuration already on the host: the update command, file locations and deploy window are not taken from the application.  The user can ask for that one run to start right away instead of waiting for the deploy window.
 - Unlocking an agent can **only** occur from the host.  Either by running `unlock` or removing the lock file.
 - See [CLI-REFERENCE.md](./CLI-REFERENCE.md#lock) for more information.
 

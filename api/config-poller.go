@@ -26,6 +26,9 @@ type PollRequestCertificateConfig struct {
 	LastConfigurationUpdateDate time.Time `json:"last_configuration_update_date"`
 	LastCertificateUpdateDate   time.Time `json:"last_certificate_update_date"`
 	LatestCertificateSha1       string    `json:"latest_certificate_sha1"`
+	// The run request this agent last accepted. The server keeps sending a
+	// request until it sees its date here.
+	RunRequestedDate *time.Time `json:"run_requested_date,omitempty"`
 }
 
 type PollRequestPrivateCA struct {
@@ -115,6 +118,7 @@ func PollForConfiguration(forceFullSync bool) (*ConfigurationPollResponse, error
 			LastConfigurationUpdateDate: lastConfigurationUpdate,
 			LastCertificateUpdateDate:   lastCertificateUpdate,
 			LatestCertificateSha1:       cfg.LatestCertificateSha1,
+			RunRequestedDate:            cfg.RunRequestedDate,
 		})
 	}
 
