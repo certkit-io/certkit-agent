@@ -117,7 +117,7 @@ Auto-discovery support:
 - Linux systemd: `journalctl -u certkit-agent -f`
 - Linux foreground run: stdout/stderr
 - Windows Event Viewer: `Application` log, source `CertKit`
-- Windows service text log (fallback): `C:\ProgramData\CertKit\certkit-agent\certkit-agent.log`
+- Windows service text log (fallback): `C:\ProgramData\CertKit\certkit-agent\certkit-agent.log` (readable by Administrators only; open it from an elevated prompt)
 
 ## Troubleshooting
 

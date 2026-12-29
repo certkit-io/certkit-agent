@@ -37,6 +37,7 @@ The implementation attempts to be straightforward in an effort to make auditing 
 ### Windows
 - The agent installs as a Windows service (LocalSystem by default).
 - Logs are written to `C:\ProgramData\CertKit\certkit-agent\certkit-agent.log`.
+- That folder also holds the config with the agent's signing key. Only SYSTEM and Administrators can read the files in it.
 - **IIS configurations** are handled via PFX: the agent imports the PFX into LocalMachine\My and updates IIS bindings.
 - **Traditional PEM/key workflows** (Apache, nginx, etc.) are also supported on Windows.
 

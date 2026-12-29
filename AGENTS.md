@@ -52,6 +52,7 @@ The goal is a codebase that is approachable and reliable. **Simple, procedural, 
   - Uses `main_windows.go` for service installation and service execution.
   - IIS inventory enumerates HTTPS bindings from `IIS:\Sites` (capturing each binding's `sslFlags`). SNI bindings (sslFlags bit `0x1`) are recorded as `site:port:host` destinations, non-SNI as `site:port` — the three-part shape is the agent's only SNI signal on deploy (config_path/domains are not sent back from the app). On deploy a three-part destination makes the binding lookup host-scoped (`-HostHeader`); sslFlags are never modified.
   - PowerShell execution is centralized in `utils/powershell_windows.go`.
+  - The data folder (`%ProgramData%\CertKit\certkit-agent`: config with the signing key, log, lock file, machine ID) is limited to SYSTEM and Administrators by `utils.RestrictDataDir`, called when the config is first created and at every service start (existing installs only ever get the new exe, so the service fixes its own folder). Users keep "list folder" on the folder itself because the MSI wizard runs unelevated and looks for `config.json` to decide whether to ask for a registration key. Only a folder directly inside `%ProgramData%\CertKit` is changed, and one that already has non-inherited permissions is left alone. On Linux the same files are mode 0600 owned by root, so there is nothing to do.
 - **Linux**
   - Uses systemd installer in `main_linux.go` and `scripts/install.sh`.
   - Inventory and sync paths use filesystem PEM locations.

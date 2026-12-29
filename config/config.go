@@ -142,6 +142,12 @@ func CreateInitialConfig(path string, registrationKey string, serviceName string
 		return err
 	}
 
+	// On Windows a new folder is readable by every user of the machine, so
+	// restrict it before the registration key is written into it.
+	if err := utils.RestrictDataDir(path); err != nil {
+		log.Printf("Warning: failed to restrict access to the config folder: %v", err)
+	}
+
 	return SaveConfig(cfg, path)
 }
 

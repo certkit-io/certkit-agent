@@ -119,6 +119,10 @@ Default paths and service name:
 - Event log: `Application` with source `CertKit`
 - Log file: `C:\ProgramData\CertKit\certkit-agent\certkit-agent.log`
 
+The `C:\ProgramData\CertKit\certkit-agent` folder holds the agent's signing key, so only
+SYSTEM and Administrators can read the files in it. Reading the config or the log file needs
+an elevated (Run as administrator) prompt.
+
 The installer also registers an Add/Remove Programs entry (`CertKit Agent`).
 
 ### MSI Install (GPO / Intune / SCCM)
@@ -166,6 +170,8 @@ certkit-agent.exe install --service-name edge-agent --config "C:\ProgramData\Cer
 ```
 
 ### Verification
+
+From an elevated PowerShell:
 
 ```powershell
 Get-Service certkit-agent

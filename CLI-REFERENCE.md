@@ -206,6 +206,7 @@ certkit-agent validate [--config PATH]
 - Validates config structure and required values.
 - Reports registration/keypair state and connectivity checks.
 - Returns non-zero exit code on validation failure.
+- Needs to read the config: run it as root on Linux, or from an elevated prompt on Windows.
 
 #### Examples
 
