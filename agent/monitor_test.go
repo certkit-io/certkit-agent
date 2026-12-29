@@ -622,11 +622,102 @@ func TestVerifiedChainForReport_TrustedIntermediate(t *testing.T) {
 			if (err != nil) != tt.wantError {
 				t.Fatalf("Verify error = %v, wantError = %v", err, tt.wantError)
 			}
-			reported := verifiedChainForReport(leaf, options, chains, err)
+			reported := verifiedChainForReport([]*x509.Certificate{leaf, intermediate}, options, chains, err)
 			if pemEncodeCerts(reported...) != tt.want {
 				t.Fatalf("reported %d certificates; expected the complete verified path when available", len(reported))
 			}
 		})
+	}
+}
+
+// The new root is trusted in its own right and also cross-signed by the old
+// one, like ISRG Root X2 and X1.
+func TestVerifiedChainForReport_CrossSignedRoot(t *testing.T) {
+	now := time.Now()
+	issue := func(serial int64, name string, isCA bool, notAfter time.Time, key *ecdsa.PrivateKey, parent *x509.Certificate, signer *ecdsa.PrivateKey) *x509.Certificate {
+		template := &x509.Certificate{
+			SerialNumber:          big.NewInt(serial),
+			Subject:               pkix.Name{CommonName: name},
+			NotBefore:             now.Add(-48 * time.Hour),
+			NotAfter:              notAfter,
+			IsCA:                  isCA,
+			BasicConstraintsValid: true,
+			KeyUsage:              x509.KeyUsageDigitalSignature,
+		}
+		if isCA {
+			template.KeyUsage |= x509.KeyUsageCertSign
+		} else {
+			template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		}
+		if parent == nil {
+			parent = template
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, &key.PublicKey, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
+
+	var keys []*ecdsa.PrivateKey
+	for range 4 {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, key)
+	}
+	tomorrow := now.Add(24 * time.Hour)
+	anHourAgo := now.Add(-time.Hour)
+	oldRoot := issue(1, "cross-old-root", true, tomorrow, keys[0], nil, keys[0])
+	newRoot := issue(2, "cross-new-root", true, tomorrow, keys[1], nil, keys[1])
+	crossSigned := issue(3, "cross-new-root", true, tomorrow, keys[1], oldRoot, keys[0])
+	expiredCrossSigned := issue(4, "cross-new-root", true, anHourAgo, keys[1], oldRoot, keys[0])
+	intermediate := issue(5, "cross-intermediate", true, tomorrow, keys[2], newRoot, keys[1])
+	leaf := issue(6, "cross-leaf", false, tomorrow, keys[3], intermediate, keys[2])
+	expiredLeaf := issue(7, "cross-leaf", false, anHourAgo, keys[3], intermediate, keys[2])
+
+	shortChain := []*x509.Certificate{leaf, intermediate, newRoot}
+	longChain := []*x509.Certificate{leaf, intermediate, crossSigned, oldRoot}
+
+	for _, tt := range []struct {
+		name   string
+		served []*x509.Certificate
+		roots  []*x509.Certificate
+		want   []*x509.Certificate
+	}{
+		{name: "cross-signed copy served", served: []*x509.Certificate{leaf, intermediate, crossSigned}, roots: []*x509.Certificate{newRoot, oldRoot}, want: longChain},
+		{name: "cross-signed copy not served", served: []*x509.Certificate{leaf, intermediate}, roots: []*x509.Certificate{newRoot, oldRoot}, want: shortChain},
+		{name: "old root not trusted", served: []*x509.Certificate{leaf, intermediate, crossSigned}, roots: []*x509.Certificate{newRoot}, want: shortChain},
+		{name: "new root not trusted", served: []*x509.Certificate{leaf, intermediate, crossSigned}, roots: []*x509.Certificate{oldRoot}, want: longChain},
+		{name: "expired leaf", served: []*x509.Certificate{expiredLeaf, intermediate, crossSigned}, roots: []*x509.Certificate{newRoot, oldRoot}, want: []*x509.Certificate{expiredLeaf, intermediate, crossSigned, oldRoot}},
+		{name: "expired leaf and cross-signed copy", served: []*x509.Certificate{expiredLeaf, intermediate, expiredCrossSigned}, roots: []*x509.Certificate{newRoot, oldRoot}, want: []*x509.Certificate{expiredLeaf, intermediate, newRoot}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options := x509.VerifyOptions{Roots: x509.NewCertPool(), Intermediates: x509.NewCertPool()}
+			for _, cert := range tt.roots {
+				options.Roots.AddCert(cert)
+			}
+			for _, cert := range tt.served[1:] {
+				options.Intermediates.AddCert(cert)
+			}
+			chains, err := tt.served[0].Verify(options)
+			reported := verifiedChainForReport(tt.served, options, chains, err)
+			if pemEncodeCerts(reported...) != pemEncodeCerts(tt.want...) {
+				t.Fatalf("reported %d certificates, want %d", len(reported), len(tt.want))
+			}
+		})
+	}
+
+	// Windows can build the longer chain from a cross-signed copy in its own
+	// store. The server didn't send it, so it isn't preferred.
+	reported := preferredVerifiedChain([][]*x509.Certificate{shortChain, longChain}, []*x509.Certificate{leaf, intermediate})
+	if pemEncodeCerts(reported...) != pemEncodeCerts(shortChain...) {
+		t.Fatal("expected the chain without the certificate the server didn't send")
 	}
 }
 
