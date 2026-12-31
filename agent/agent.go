@@ -146,7 +146,6 @@ func PollForConfiguration(forceSync bool) (configChanges map[string]ConfigChange
 			config.CurrentConfig.Version.Version,
 			response.UpdateAvailable.Version,
 			response.UpdateAvailable.DownloadURL,
-			response.UpdateAvailable.SHA256,
 		)
 	}
 

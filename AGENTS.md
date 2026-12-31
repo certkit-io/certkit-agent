@@ -38,7 +38,11 @@ The goal is a codebase that is approachable and reliable. **Simple, procedural, 
   - Auto-discovery of web servers and certificate locations (Nginx, Apache, HAProxy, LiteSpeed, IIS).
   - Windows-specific providers/paths are included where needed.
 - `crypto/`
-  - Keypair creation and helpers.
+  - Keypair creation and helpers. `release.go` holds the release signature format and the public keys releases are checked against.
+- `selfupdate/`
+  - Self-update: downloads the release the server names, verifies its signature and checksum, replaces the binary and exits so the service manager restarts it.
+- `cmd/sign-release/`
+  - Run by the release workflow to sign a release's checksum file. Not part of the agent.
 - `utils/`
   - Small helpers: file IO, cert hashing, Windows machine ID, PowerShell runner (Windows-only), etc.
 - `scripts/`
@@ -56,6 +60,10 @@ The goal is a codebase that is approachable and reliable. **Simple, procedural, 
 - **Linux**
   - Uses systemd installer in `main_linux.go` and `scripts/install.sh`.
   - Inventory and sync paths use filesystem PEM locations.
+
+## Release Signing
+
+- The release workflow signs each release (`cmd/sign-release`): Ed25519 over the release tag, a line feed, and the bytes of `certkit-agent_SHA256SUMS.txt`, written to `certkit-agent_SHA256SUMS.sig`. The CertKit app verifies it before offering an update (`Agents/AgentReleaseVerifier.cs` there), and the agent verifies it again before replacing its executable (`selfupdate.downloadSignedRelease`). 
 
 ## Style & Contribution Guidelines
 

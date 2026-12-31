@@ -95,7 +95,6 @@ type pollResponseWire struct {
 type UpdateSignal struct {
 	Version     string `json:"version"`
 	DownloadURL string `json:"download_url"`
-	SHA256      string `json:"sha256"`
 }
 
 func PollForConfiguration(forceFullSync bool) (*ConfigurationPollResponse, error) {

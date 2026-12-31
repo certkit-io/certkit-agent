@@ -22,6 +22,11 @@ run-name: release ${{ inputs.tag }}
 #
 # Pushing a tag by hand no longer builds release assets; run this workflow
 # with that tag instead (--ref vX.Y.Z builds the tagged commit).
+#
+# The release is signed for the tag given here (the "Sign release" step). Do
+# not change the draft's tag afterwards: the signature would no longer match,
+# and neither the CertKit app nor installed agents would accept the release.
+# Run the workflow again with the right tag instead.
 
 on:
   workflow_dispatch:
@@ -240,11 +245,24 @@ jobs:
           if-no-files-found: error
 
   # Assembles the final asset set (signed exe replaces the unsigned one),
-  # generates checksums over the final bytes, and publishes the release.
+  # generates checksums over the final bytes, signs them, and attaches
+  # everything to the draft release.
   release:
     runs-on: ubuntu-latest
     needs: [build, package-windows]
+    # The release signing key (AGENT_RELEASE_PRIVATE_KEY) is a secret of this
+    # environment.
+    environment: release
     steps:
+      # Checkout and Go are for cmd/sign-release. Checkout comes before the
+      # artifact downloads because it cleans the workspace.
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
       - uses: actions/download-artifact@v4
         with:
           name: binaries
@@ -266,21 +284,42 @@ jobs:
           (cd dist/msi && sha256sum *) >> dist/certkit-agent_SHA256SUMS.txt
           cat dist/certkit-agent_SHA256SUMS.txt
 
+      # Signs the release tag plus the checksum file (see crypto/release.go) and
+      # writes dist/certkit-agent_SHA256SUMS.sig. The CertKit app only offers a
+      # release whose signature verifies, and agents only update to one, so this
+      # step is never skipped - also not when Windows code signing is off. It
+      # runs after the checksums are final and fails, before anything is
+      # uploaded, unless an agent built from this commit accepts the release.
+      # The key is passed in the environment, never on the command line.
+      - name: Sign release
+        env:
+          AGENT_RELEASE_PRIVATE_KEY: ${{ secrets.AGENT_RELEASE_PRIVATE_KEY }}
+          TAG: ${{ inputs.tag }}
+        run: go run ./cmd/sign-release -tag "$TAG" -dist dist
+
       # Attaches the assets to the draft release for this tag. The action
       # creates the draft (with generated notes) if there is none; an existing
       # draft keeps its notes and other settings. draft: true stops the action
       # from publishing - that is the manual step, after the draft is reviewed.
+      #
+      # Pinned to the commit of v2.6.2: this job holds the release signing key,
+      # and a tag can be moved to other code. To update, change the commit and
+      # the version after it together.
       - name: Attach assets to draft release
         id: release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ inputs.tag }}
           draft: true
           target_commitish: ${{ github.sha }}
+          # A file listed here that is missing fails the step, so a release
+          # cannot be drafted without its signature.
+          fail_on_unmatched_files: true
           files: |
             dist/bin/*
             dist/msi/*
             dist/*.txt
+            dist/certkit-agent_SHA256SUMS.sig
           generate_release_notes: true
           # Suffixed tags (v1.14.0-alpha) publish as prereleases: GitHub's
           # "latest release" pointer - and install.ps1's 'latest' routes -
